@@ -1,0 +1,15 @@
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/CMakeFiles/XGDTool.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/CMakeFiles/edit_cache.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/CMakeFiles/rebuild_cache.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/CMakeFiles/list_install_components.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/CMakeFiles/install.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/CMakeFiles/install/local.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/CMakeFiles/install/strip.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/zarchive.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/zarchiveTool.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/edit_cache.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/rebuild_cache.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/list_install_components.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/install.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/install/local.dir
+/home/nicholas/Desktop/Projects/XGDTool/build-debug/external/ZArchive/CMakeFiles/install/strip.dir
