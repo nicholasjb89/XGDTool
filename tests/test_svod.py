@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Deterministic CLI integration tests; uses sparse synthetic SVOD files only."""
+import argparse
+import hashlib
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import tempfile
+from contextlib import ExitStack
+
+from verify_conversion import manifest, compare
+
+S = 2048
+MAGIC = b"MICROSOFT*XBOX*MEDIA"
+
+
+def payload(n, salt):
+    return bytes((i*37+salt) % 251 for i in range(n))
+
+
+def fixture(base, enhanced, two_parts=True):
+    base.mkdir()
+    partdir = base / "package.data"
+    partdir.mkdir()
+    origin = 1000 if enhanced else 0
+    shift = origin-2 if enhanced else 0
+    count = 2 if two_parts else 1
+    if enhanced:
+        header = bytearray(0x400)
+        header[:4] = b"CON "
+        header[0x379] = 36
+        header[0x391] = 0x40
+        header[0x395:0x398] = (origin//2).to_bytes(3, "little")
+        header[0x39D:0x3A1] = count.to_bytes(4, "big")
+        (base / "package").write_bytes(header)
+    # Synthetic XEX header sufficient for metadata extraction, not playable.
+    exe = struct.pack(">4s5I", b"XEX2", 0, 56, 0, 0, 1)
+    exe += struct.pack(">II", 0x40006, 32)
+    exe += struct.pack(">4I4BI", 1, 0, 0, 0x12345678, 2, 0, 1, 1, 0)
+    expected = {"default.xex": exe, "assets/cross_hash.bin": payload(5001, 7),
+                "assets/cross_part.bin": payload(7001, 19)}
+    part_cross = 82823 if two_parts else 600
+    def entry(name, sector, data_size, attrs=0x20, left=0, right=0):
+        name = name.encode("ascii")
+        return struct.pack("<HHIIBB", left, right, sector+shift, data_size, attrs, len(name)) + name
+    with ExitStack() as stack:
+        parts = [stack.enter_context((partdir / f"Data{i:04d}").open("w+b")) for i in range(count)]
+        if two_parts:
+            parts[0].truncate(0xA290000)
+        def put(relative_sector, data):
+            # Fixture packing uses a literal physical layout: 2 initial hash
+            # blocks, then a 4 KiB hash block after every 408 data sectors.
+            for pos in range(0, len(data), S):
+                part, local = divmod(relative_sector+pos//S, 82824)
+                physical = 8192 + local*S + local//408*4096
+                parts[part].seek(physical)
+                block = data[pos:pos+S]
+                parts[part].write(block.ljust(S, b"\0"))
+        volume = bytearray(S)
+        volume[:20] = volume[-20:] = MAGIC
+        struct.pack_into("<II", volume, 20, 40+shift, S)
+        put(0 if enhanced else 32, volume)
+        root = bytearray(S)
+        first = entry("default.xex", 60, len(exe), left=16)
+        root[:len(first)] = first
+        child = entry("assets", 41, S, 0x10)
+        root[64:64+len(child)] = child
+        put(40, root)
+        table = bytearray(S)
+        a = entry("cross_hash.bin", 407, len(expected["assets/cross_hash.bin"]), right=16)
+        b = entry("cross_part.bin", part_cross, len(expected["assets/cross_part.bin"]))
+        table[:len(a)] = a
+        table[64:64+len(b)] = b
+        put(41, table)
+        put(60, exe)
+        put(407, expected["assets/cross_hash.bin"])
+        put(part_cross, expected["assets/cross_part.bin"])
+    return {k:(len(v), hashlib.sha256(v).hexdigest()) for k,v in expected.items()}
+
+
+def run(binary, *args, fail=None):
+    p = subprocess.run([str(binary), *map(str,args)], stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120)
+    log = p.stdout
+    # The current CLI can exit 0 even when processing failed.
+    if p.returncode < 0:
+        raise AssertionError(f"Process killed by signal {-p.returncode}\n{log[-4000:]}")
+    if fail:
+        if fail not in log or "Failed to process input" not in log:
+            raise AssertionError(f"Expected controlled failure: {fail}\n{log[-4000:]}")
+    elif p.returncode or "Failed to process input" in log:
+        raise AssertionError(f"Unexpected CLI failure\n{log[-4000:]}")
+    return log
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    binary = args.binary.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="xgd-regression-") as temp:
+        root = Path(temp)
+        for enhanced in (False, True):
+            name = "enhanced" if enhanced else "standard"
+            source = root / name
+            expected = fixture(source, enhanced)
+            assert manifest(source) == (expected, {"assets"}), "Fixture manifest mismatch"
+            listing = run(binary, "--list", "--offline", source)
+            for path, (size, _) in expected.items():
+                assert f"{path} ({size} bytes)" in listing, listing
+            out = root / (name+"-output")
+            out.mkdir()
+            # Standard full scrub and Enhanced GDF automatic reauthoring.
+            flags = ["--xiso", "--offline"] + ([] if enhanced else ["--full-scrub"])
+            log = run(binary, *flags, source, out)
+            assert "Successfully created:" in log, log
+            images = list(out.rglob("*.iso"))
+            assert len(images) == 1, images
+            assert compare(source, images[0])
+            assert manifest(images[0]) == (expected, {"assets"})
+            print(f"PASS: {name} listing, conversion, sector/hash/fragment boundaries", flush=True)
+        source = root / "bad"
+        fixture(source, True, False)
+        part = source / "package.data" / "Data0000"
+        with part.open("r+b") as f:
+            f.seek(0x2000+20)
+            f.write(struct.pack("<I", 0xFFFFFFFF))
+        run(binary, "--list", "--offline", source, fail="GoD byte range out of bounds")
+        print("PASS: invalid root sector rejected")
+        fixture(root / "missing", True, False)
+        (root / "missing" / "package").unlink()
+        run(binary, "--list", "--offline", root / "missing", fail="valid companion SVOD metadata is missing")
+        print("PASS: missing Enhanced GDF header rejected")
+        fixture(root / "count", True, False)
+        h = root / "count" / "package"
+        with h.open("r+b") as f:
+            f.seek(0x39D)
+            f.write((2).to_bytes(4,"big"))
+        run(binary, "--list", "--offline", root / "count", fail="fragment count does not match")
+        print("PASS: fragment count mismatch rejected")
+    print("All synthetic regression tests passed.")
+
+
+if __name__ == "__main__":
+    main()
