@@ -11,6 +11,15 @@ GoDReader::GoDReader(const std::vector<std::filesystem::path>& in_god_directory)
 {
     populate_data_files(in_god_directory_, 5);
 
+    if (in_god_data_paths_.empty())
+    {
+        throw XGDException(
+            ErrCode::ISO_INVALID,
+            HERE(),
+            "No GoD data files found."
+        );
+    }
+
     std::sort(in_god_data_paths_.begin(), in_god_data_paths_.end(), [](const auto& a, const auto& b) 
     {
         return a.string() < b.string();
@@ -86,30 +95,99 @@ GoDReader::Remap GoDReader::remap_offset(uint64_t xiso_offset)
     return { remapped.offset, remapped.file_index };
 }
 
-void GoDReader::read_sector(const uint32_t sector, char* out_buffer) 
+void GoDReader::read_sector(const uint32_t sector, char* out_buffer)
 {
     Remap remap = remap_sector(static_cast<uint64_t>(sector));
-    in_files_[remap.file_index]->seekg(remap.offset, std::ios::beg);
-    in_files_[remap.file_index]->read(out_buffer, Xiso::SECTOR_SIZE);
-    if (in_files_[remap.file_index]->fail()) 
+
+    if (remap.file_index >= in_files_.size() ||
+        sector >= total_sectors_)
+    {
+        throw XGDException(
+            ErrCode::FILE_READ,
+            HERE(),
+            "GoD sector out of bounds. Sector: " +
+            std::to_string(sector) +
+            ", file index: " +
+            std::to_string(remap.file_index) +
+            ", available files: " +
+            std::to_string(in_files_.size())
+        );
+    }
+
+    auto& file = *in_files_[remap.file_index];
+
+    file.seekg(remap.offset, std::ios::beg);
+
+    if (file.fail())
+    {
+        throw XGDException(ErrCode::FILE_SEEK, HERE());
+    }
+
+    file.read(out_buffer, Xiso::SECTOR_SIZE);
+
+    if (file.fail())
     {
         throw XGDException(ErrCode::FILE_READ, HERE());
     }
-    XGDLog(Debug) << "Read sector " << sector << " from file " << remap.file_index << " at offset " << remap.offset << "\n";
+
+    XGDLog(Debug) << "Read sector " << sector
+                  << " from file " << remap.file_index
+                  << " at offset " << remap.offset << "\n";
 }
 
-void GoDReader::read_bytes(const uint64_t offset, const size_t size, char* out_buffer) 
+void GoDReader::read_bytes(
+    const uint64_t offset,
+    const size_t size,
+    char* out_buffer)
 {
-    auto sectors_to_read = (size / Xiso::SECTOR_SIZE) + ((size % Xiso::SECTOR_SIZE) > 0 ? 1 : 0);
-    auto start_sector = offset / Xiso::SECTOR_SIZE;
-    auto start_offset = offset % Xiso::SECTOR_SIZE;
-
-    std::vector<char> buffer(sectors_to_read * Xiso::SECTOR_SIZE);
-
-    for (auto i = 0; i < sectors_to_read; i++) 
+    if (size == 0)
     {
-        read_sector(static_cast<uint32_t>(start_sector + i), buffer.data() + (i * Xiso::SECTOR_SIZE));
+        return;
     }
 
-    std::memcpy(out_buffer, buffer.data() + start_offset, size);
+    const uint64_t total_bytes =
+        static_cast<uint64_t>(total_sectors_) *
+        Xiso::SECTOR_SIZE;
+
+    if (offset >= total_bytes ||
+        size > total_bytes - offset)
+    {
+        throw XGDException(
+            ErrCode::FILE_READ,
+            HERE(),
+            "GoD byte range out of bounds. Offset: " +
+            std::to_string(offset) +
+            ", requested bytes: " +
+            std::to_string(size) +
+            ", image bytes: " +
+            std::to_string(total_bytes)
+        );
+    }
+
+    uint64_t position = offset;
+    size_t remaining = size;
+    char buffer[Xiso::SECTOR_SIZE];
+
+    while (remaining > 0)
+    {
+        const auto sector = position / Xiso::SECTOR_SIZE;
+        const auto sector_offset = position % Xiso::SECTOR_SIZE;
+
+        const size_t bytes_to_copy = std::min<size_t>(
+            remaining,
+            Xiso::SECTOR_SIZE - sector_offset
+        );
+
+        read_sector(static_cast<uint32_t>(sector), buffer);
+
+        std::memcpy(
+            out_buffer,
+            buffer + sector_offset,
+            bytes_to_copy
+        );
+
+        position += bytes_to_copy;
+        out_buffer += bytes_to_copy;
+        remaining -= bytes_to_copy;
+    }
 }
