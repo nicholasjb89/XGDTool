@@ -26,6 +26,7 @@ public:
     virtual uint64_t image_offset() = 0;
     virtual uint32_t total_sectors() = 0;
     virtual std::string name() = 0;
+    virtual bool requires_reauthoring() const { return false; }
 
     const std::vector<Xiso::DirectoryEntry>& directory_entries();
     const Xiso::DirectoryEntry& executable_entry();
@@ -35,6 +36,9 @@ public:
     uint64_t total_file_bytes();
     Platform platform();
     Xiso::FileTime file_time();
+
+protected:
+    virtual void read_volume_descriptor(uint64_t offset, size_t size, char* out_buffer);
 
 private:
     std::vector<Xiso::DirectoryEntry> directory_entries_;

@@ -11,10 +11,24 @@
 
 std::unique_ptr<ImageWriter> ImageWriter::create_instance(std::shared_ptr<ImageReader> image_reader, TitleHelper& title_helper, const OutputSettings& out_settings) 
 {
+    // Enhanced GDF omits parts of the original disc address space. Reauthor
+    // the filesystem rather than writing a raw stream of its logical sectors.
+    const bool reauthor = image_reader->requires_reauthoring();
+    if (reauthor && out_settings.file_type != FileType::ISO &&
+        out_settings.file_type != FileType::ZAR)
+    {
+        throw XGDException(ErrCode::ISO_INVALID, HERE(),
+            "Enhanced GDF currently supports XISO and ZAR output; extract files first for other formats.");
+    }
     switch (out_settings.file_type) 
     {
         case FileType::ISO:
-            return std::make_unique<XisoWriter>(image_reader, out_settings.scrub_type, out_settings.split);
+            if (reauthor && out_settings.scrub_type != ScrubType::FULL)
+            {
+                XGDLog() << "Enhanced GDF: reauthoring XISO filesystem.\n";
+            }
+            return std::make_unique<XisoWriter>(image_reader,
+                reauthor ? ScrubType::FULL : out_settings.scrub_type, out_settings.split);
         case FileType::ZAR:
             return std::make_unique<ZARWriter>(image_reader);
         case FileType::GoD:

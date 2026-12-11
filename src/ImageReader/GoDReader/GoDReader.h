@@ -22,6 +22,7 @@ public:
 
     uint64_t image_offset() override { return 0; };
     uint32_t total_sectors() override { return total_sectors_; }
+    bool requires_reauthoring() const override { return enhanced_gdf_; }
 
     std::string name() override { return in_god_directory_.filename().string(); };
 
@@ -37,6 +38,11 @@ private:
     std::vector<std::unique_ptr<std::ifstream>> in_files_;
 
     uint32_t total_sectors_{0};
+    bool enhanced_gdf_{false};
+    uint64_t start_data_sector_{0};
+
+    void detect_layout();
+    void read_volume_descriptor(uint64_t offset, size_t size, char* out_buffer) override;
 
     void populate_data_files(const std::filesystem::path& in_directory, int search_depth);
 

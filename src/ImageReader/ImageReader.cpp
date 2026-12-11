@@ -63,9 +63,14 @@ Platform ImageReader::platform()
     return platform_;
 }
 
+void ImageReader::read_volume_descriptor(uint64_t offset, size_t size, char* out_buffer)
+{
+    read_bytes(image_offset() + Xiso::MAGIC_OFFSET + offset, size, out_buffer);
+}
+
 Xiso::FileTime ImageReader::file_time() 
 {
-    read_bytes( image_offset() + Xiso::MAGIC_OFFSET + Xiso::MAGIC_DATA_LEN + sizeof(uint32_t) * 2, 
+    read_volume_descriptor( Xiso::MAGIC_DATA_LEN + sizeof(uint32_t) * 2, 
                 sizeof(Xiso::FileTime), 
                 reinterpret_cast<char*>(&file_time_));
 
@@ -132,7 +137,7 @@ void ImageReader::populate_directory_entries(bool exe_only)
     directory_entries_.clear();
 
     Xiso::DirectoryEntry root_entry;
-    read_bytes(image_offset() + Xiso::MAGIC_OFFSET + Xiso::MAGIC_DATA_LEN, sizeof(uint32_t) * 2, reinterpret_cast<char*>(&root_entry.header.start_sector));
+    read_volume_descriptor(Xiso::MAGIC_DATA_LEN, sizeof(uint32_t) * 2, reinterpret_cast<char*>(&root_entry.header.start_sector));
 
     root_entry.offset = 0;
     root_entry.position = static_cast<uint64_t>(root_entry.header.start_sector) * Xiso::SECTOR_SIZE;
@@ -243,7 +248,7 @@ void ImageReader::populate_data_sectors()
     data_sectors_.insert(header_sector + 1);
 
     Xiso::DirectoryEntry root_entry;
-    read_bytes(image_offset() + Xiso::MAGIC_OFFSET + Xiso::MAGIC_DATA_LEN, sizeof(uint32_t) * 2, reinterpret_cast<char*>(&root_entry.header.start_sector));
+    read_volume_descriptor(Xiso::MAGIC_DATA_LEN, sizeof(uint32_t) * 2, reinterpret_cast<char*>(&root_entry.header.start_sector));
 
     root_entry.offset = 0;
     root_entry.position = static_cast<uint64_t>(root_entry.header.start_sector) * Xiso::SECTOR_SIZE;

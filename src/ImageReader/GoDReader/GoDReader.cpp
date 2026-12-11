@@ -1,6 +1,7 @@
 #include <cstring>
 #include <algorithm>
 #include <numeric>
+#include <limits>
 
 #include "XGD.h"
 #include "Utils/StringUtils.h"
@@ -25,13 +26,6 @@ GoDReader::GoDReader(const std::vector<std::filesystem::path>& in_god_directory)
         return a.string() < b.string();
     });
 
-    auto last_blocks = std::filesystem::file_size(in_god_data_paths_.back()) / GoD::BLOCK_SIZE;
-    auto last_hash_index = (last_blocks - 1) / (GoD::DATA_BLOCKS_PER_SHT + 1);
-    auto last_data_blocks = last_blocks - (last_hash_index + 1);
-    auto total_data_blocks = ((in_god_data_paths_.size() - 1) * GoD::DATA_BLOCKS_PER_PART) + last_data_blocks;
-
-    total_sectors_ = static_cast<uint32_t>(total_data_blocks * (GoD::BLOCK_SIZE / Xiso::SECTOR_SIZE));
-
     for (const auto& data_path : in_god_data_paths_) 
     {
         in_files_.push_back(std::make_unique<std::ifstream>(data_path, std::ios::binary));
@@ -41,7 +35,57 @@ GoDReader::GoDReader(const std::vector<std::filesystem::path>& in_god_directory)
         }
     }
 
+    detect_layout();
+
+    // Each fragment starts with a master hash block. Each subsequent
+    // group contains a hash block followed by up to 204 4 KiB data blocks.
+    const uint64_t sectors_per_part =
+        uint64_t(GoD::DATA_BLOCKS_PER_PART) * GoD::BLOCK_SIZE / Xiso::SECTOR_SIZE;
+    const uint64_t full_part_bytes = uint64_t(GoD::BLOCKS_PER_PART) * GoD::BLOCK_SIZE;
+
+    for (size_t i = 0; i < in_god_data_paths_.size(); ++i)
+    {
+        const auto bytes = std::filesystem::file_size(in_god_data_paths_[i]);
+        if (bytes > full_part_bytes || bytes % Xiso::SECTOR_SIZE != 0 ||
+            (i + 1 < in_god_data_paths_.size() && bytes != full_part_bytes))
+        {
+            throw XGDException(ErrCode::ISO_INVALID, HERE(),
+                "Invalid SVOD fragment size: " + in_god_data_paths_[i].string());
+        }
+    }
+
+    const uint64_t last_sectors =
+        std::filesystem::file_size(in_god_data_paths_.back()) / Xiso::SECTOR_SIZE;
+    constexpr uint64_t hash_sectors = GoD::BLOCK_SIZE / Xiso::SECTOR_SIZE;
+    constexpr uint64_t group_data = GoD::DATA_BLOCKS_PER_SHT * hash_sectors;
+    constexpr uint64_t group_size = group_data + hash_sectors;
+    if (last_sectors <= 2 * hash_sectors)
+    {
+        throw XGDException(ErrCode::ISO_INVALID, HERE(), "SVOD final fragment has no data.");
+    }
+    const uint64_t after_master = last_sectors - hash_sectors;
+    const uint64_t remainder = after_master % group_size;
+    const uint64_t last_data = (after_master / group_size) * group_data +
+        (remainder > hash_sectors ? remainder - hash_sectors : 0);
+    const uint64_t physical_sectors =
+        (in_god_data_paths_.size() - 1) * sectors_per_part + last_data;
+
+    // Enhanced GDF directory entries retain the original disc sector numbers.
+    // Its first physical sector is the volume descriptor, not disc sector 32.
+    const uint64_t end_sector = enhanced_gdf_
+        ? start_data_sector_ + physical_sectors - 2
+        : physical_sectors;
+    if (end_sector > std::numeric_limits<uint32_t>::max() ||
+        physical_sectors < 2 || end_sector == 0)
+    {
+        throw XGDException(ErrCode::ISO_INVALID, HERE(), "Invalid SVOD sector count.");
+    }
+    total_sectors_ = static_cast<uint32_t>(end_sector);
+
     XGDLog(Debug) << "GoD data files opened: " << in_files_.size() << "\n";
+    XGDLog(Debug) << "SVOD layout: " << (enhanced_gdf_ ? "Enhanced GDF" : "standard")
+                  << ", start data sector: " << start_data_sector_
+                  << ", logical end sector: " << total_sectors_ << "\n";
 }
 
 GoDReader::~GoDReader() 
@@ -74,8 +118,137 @@ void GoDReader::populate_data_files(const std::filesystem::path& in_directory, i
     }
 }
 
-GoDReader::Remap GoDReader::remap_sector(uint64_t xiso_sector) 
+void GoDReader::detect_layout()
 {
+    auto has_magic = [this](uint64_t offset)
+    {
+        char magic[Xiso::MAGIC_DATA_LEN];
+        auto& file = *in_files_.front();
+        file.clear();
+        file.seekg(offset, std::ios::beg);
+        file.read(magic, sizeof(magic));
+        const bool matches = !file.fail() &&
+            std::memcmp(magic, Xiso::MAGIC_DATA, sizeof(magic)) == 0;
+        file.clear();
+        return matches;
+    };
+
+    const bool standard_magic = has_magic(0x12000);
+    const bool enhanced_magic = has_magic(0x2000);
+
+    // A dashboard-installed disc has a CON/LIVE/PIRS header beside its .data
+    // directory. Legacy standard-layout directories may omit that header.
+    const auto data_dir = in_god_data_paths_.front().parent_path();
+    auto header_path = data_dir;
+    header_path.replace_extension();
+    if (data_dir.extension() == ".data" &&
+        std::filesystem::is_regular_file(header_path))
+    {
+        std::ifstream header(header_path, std::ios::binary);
+        unsigned char metadata[0x3AD]{};
+        header.read(reinterpret_cast<char*>(metadata), sizeof(metadata));
+        if (!header.fail() &&
+            (std::memcmp(metadata, "CON ", 4) == 0 ||
+             std::memcmp(metadata, "LIVE", 4) == 0 ||
+             std::memcmp(metadata, "PIRS", 4) == 0) &&
+            metadata[0x379] == 0x24)
+        {
+            enhanced_gdf_ = (metadata[0x391] & 0x40) != 0;
+            if (enhanced_gdf_)
+            {
+                if (!enhanced_magic)
+                {
+                    throw XGDException(ErrCode::ISO_INVALID, HERE(),
+                        "Enhanced GDF flag is set but its volume descriptor is missing.");
+                }
+                // SVOD start block is a 24-bit little-endian count of 4 KiB blocks.
+                const uint32_t start_block = uint32_t(metadata[0x395]) |
+                    (uint32_t(metadata[0x396]) << 8) |
+                    (uint32_t(metadata[0x397]) << 16);
+                start_data_sector_ = uint64_t(start_block) * 2;
+                const uint32_t fragment_count = (uint32_t(metadata[0x39D]) << 24) |
+                    (uint32_t(metadata[0x39E]) << 16) |
+                    (uint32_t(metadata[0x39F]) << 8) |
+                    uint32_t(metadata[0x3A0]);
+                if (fragment_count != in_god_data_paths_.size())
+                {
+                    throw XGDException(ErrCode::ISO_INVALID, HERE(),
+                        "SVOD header fragment count does not match files on disk.");
+                }
+                for (size_t i = 0; i < in_god_data_paths_.size(); ++i)
+                {
+                    const std::string number = std::to_string(i);
+                    const std::string expected = "Data" +
+                        std::string(number.size() < 4 ? 4 - number.size() : 0, '0') + number;
+                    if (in_god_data_paths_[i].parent_path() != data_dir ||
+                        StringUtils::to_lower(in_god_data_paths_[i].filename().string()) !=
+                            StringUtils::to_lower(expected))
+                    {
+                        throw XGDException(ErrCode::ISO_INVALID, HERE(),
+                            "Missing, unexpected or mixed SVOD data fragment: " +
+                            in_god_data_paths_[i].string());
+                    }
+                }
+                return;
+            }
+        }
+    }
+
+    if (!standard_magic)
+    {
+        throw XGDException(ErrCode::ISO_INVALID, HERE(),
+            enhanced_magic
+                ? "Enhanced GDF volume descriptor found but valid companion SVOD metadata is missing."
+                : "Unsupported SVOD layout: no standard volume descriptor found.");
+    }
+}
+
+void GoDReader::read_volume_descriptor(uint64_t offset, size_t size, char* out_buffer)
+{
+    if (!enhanced_gdf_)
+    {
+        ImageReader::read_volume_descriptor(offset, size, out_buffer);
+        return;
+    }
+
+    if (offset > Xiso::SECTOR_SIZE || size > Xiso::SECTOR_SIZE - offset)
+    {
+        throw XGDException(ErrCode::FILE_READ, HERE(), "Invalid Enhanced GDF descriptor range.");
+    }
+    if (size == 0)
+    {
+        return;
+    }
+    auto& file = *in_files_.front();
+    file.seekg(0x2000 + offset, std::ios::beg);
+    if (file.fail())
+    {
+        throw XGDException(ErrCode::FILE_SEEK, HERE());
+    }
+    file.read(out_buffer, size);
+    if (file.fail())
+    {
+        throw XGDException(ErrCode::FILE_READ, HERE());
+    }
+}
+
+GoDReader::Remap GoDReader::remap_sector(uint64_t xiso_sector)
+{
+    if (enhanced_gdf_)
+    {
+        // Reference: Xenia StfsContainerDevice::BlockToOffsetSVOD.
+        // Translate absolute disc-sector numbers to fragment-relative sectors,
+        // accounting for the two extra Enhanced GDF descriptor sectors.
+        // https://github.com/xenia-project/xenia/blob/master/src/xenia/vfs/devices/stfs_container_device.cc
+        if (xiso_sector + 2 < start_data_sector_)
+        {
+            throw XGDException(ErrCode::FILE_READ, HERE(),
+                "Enhanced GDF sector precedes the stored data range: " +
+                std::to_string(xiso_sector));
+        }
+        xiso_sector = xiso_sector + 2 - start_data_sector_;
+    }
+
     uint64_t block_num = (xiso_sector * Xiso::SECTOR_SIZE) / GoD::BLOCK_SIZE;
     uint32_t file_index = static_cast<uint32_t>(block_num / GoD::DATA_BLOCKS_PER_PART);
     uint64_t data_block_within_file = block_num % GoD::DATA_BLOCKS_PER_PART;
