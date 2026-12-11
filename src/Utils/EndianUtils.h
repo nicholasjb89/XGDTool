@@ -5,9 +5,11 @@
 
 namespace EndianUtils {
 
-    constexpr bool is_big_endian() 
+    inline bool is_big_endian() noexcept
     {
-        return ((1 << 24) & 0x01000000) != 0;
+        // Inspect the byte representation, not the numeric value.
+        const uint16_t value = 0x0102;
+        return reinterpret_cast<const unsigned char*>(&value)[0] == 0x01;
     }
 
     void big_16(uint16_t &value);    // Only swaps if sys is little endian
