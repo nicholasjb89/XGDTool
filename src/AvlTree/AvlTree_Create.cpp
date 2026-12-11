@@ -61,15 +61,18 @@ void AvlTree::generate_from_directory_entries(std::vector<Xiso::DirectoryEntry>&
         if (it->header.attributes & Xiso::ATTRIBUTE_DIRECTORY) 
         {
             std::vector<Xiso::DirectoryEntry> subdirectory_entries;
-            std::string current_path_str = it->path.string();
+            const std::filesystem::path current_path = it->path;
 
             // Create a new vector of entries that are children of the current directory
             // Delete those entries from the original vector so they're not processed again
-            auto end_it = std::remove_if(directory_entries.begin(), directory_entries.end(),
+            auto end_it = std::remove_if(it + 1, directory_entries.end(),
                                         [&](const Xiso::DirectoryEntry& entry) 
                                         {
-                                            std::string entry_path_str = entry.path.string();
-                                            if (entry_path_str.compare(0, current_path_str.length(), current_path_str) == 0 && entry_path_str != current_path_str) 
+                                            // Match complete path components, not filename prefixes.
+                                            const auto mismatch = std::mismatch(
+                                                current_path.begin(), current_path.end(),
+                                                entry.path.begin(), entry.path.end());
+                                            if (mismatch.first == current_path.end() && mismatch.second != entry.path.end()) 
                                             {
                                                 subdirectory_entries.push_back(entry);
                                                 return true;

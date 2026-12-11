@@ -39,7 +39,8 @@ def fixture(base, enhanced, two_parts=True):
     exe += struct.pack(">II", 0x40006, 32)
     exe += struct.pack(">4I4BI", 1, 0, 0, 0x12345678, 2, 0, 1, 1, 0)
     expected = {"default.xex": exe, "assets/cross_hash.bin": payload(5001, 7),
-                "assets/cross_part.bin": payload(7001, 19)}
+                "assets/cross_part.bin": payload(7001, 19),
+                "assetsLib.dll": payload(91, 23)}
     part_cross = 82823 if two_parts else 600
     def entry(name, sector, data_size, attrs=0x20, left=0, right=0):
         name = name.encode("ascii")
@@ -64,8 +65,12 @@ def fixture(base, enhanced, two_parts=True):
         root = bytearray(S)
         first = entry("default.xex", 60, len(exe), left=16)
         root[:len(first)] = first
-        child = entry("assets", 41, S, 0x10)
+        # Root-level file shares the directory's name prefix.
+        # It must remain a sibling, not be moved into assets/.
+        child = entry("assets", 41, S, 0x10, right=32)
         root[64:64+len(child)] = child
+        sibling = entry("assetsLib.dll", 61, len(expected["assetsLib.dll"]))
+        root[128:128+len(sibling)] = sibling
         put(40, root)
         table = bytearray(S)
         a = entry("cross_hash.bin", 407, len(expected["assets/cross_hash.bin"]), right=16)
@@ -74,6 +79,7 @@ def fixture(base, enhanced, two_parts=True):
         table[64:64+len(b)] = b
         put(41, table)
         put(60, exe)
+        put(61, expected["assetsLib.dll"])
         put(407, expected["assets/cross_hash.bin"])
         put(part_cross, expected["assets/cross_part.bin"])
     return {k:(len(v), hashlib.sha256(v).hexdigest()) for k,v in expected.items()}
@@ -119,7 +125,7 @@ def main():
             assert len(images) == 1, images
             assert compare(source, images[0])
             assert manifest(images[0]) == (expected, {"assets"})
-            print(f"PASS: {name} listing, conversion, sector/hash/fragment boundaries", flush=True)
+            print(f"PASS: {name} listing, conversion, directory-prefix collision, sector/hash/fragment boundaries", flush=True)
         source = root / "bad"
         fixture(source, True, False)
         part = source / "package.data" / "Data0000"
