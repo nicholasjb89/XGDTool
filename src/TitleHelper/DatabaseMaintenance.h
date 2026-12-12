@@ -5,6 +5,7 @@
 #include <string>
 #include <curl/curl.h>
 #include "XGDLog.h"
+#include "InputHelper/ProcessingControl.h"
 #include "TitleHelper/TitleDatabase.h"
 
 namespace MetadataDownload {
@@ -30,6 +31,7 @@ inline size_t append_response(char* contents, size_t size, size_t count, void* u
 
 inline bool download(const std::string& url, size_t limit, std::string& response, long timeout_ms = 10000L)
 {
+    ProcessingControl::check_current();
     response.clear();
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
     if (!curl)
@@ -53,6 +55,7 @@ inline bool download(const std::string& url, size_t limit, std::string& response
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, append_response);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &buffer);
     const auto result = curl_easy_perform(curl.get());
+    ProcessingControl::check_current();
     long status = 0;
     curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
     if (result != CURLE_OK || status < 200 || status >= 300 || buffer.data.empty())

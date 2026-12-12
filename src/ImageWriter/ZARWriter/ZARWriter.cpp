@@ -83,8 +83,9 @@ void ZARWriter::convert_from_dir(const std::filesystem::path& out_zar_path)
 
     XGDLog() << "Writing files to ZAR archive" << XGDLog::Endl;
 
-    for (auto const& dir_entry : std::filesystem::recursive_directory_iterator(in_dir_path_)) 
+    for (auto const& dir_entry : std::filesystem::recursive_directory_iterator(in_dir_path_))
     {
+        check_status_flags();
         std::filesystem::path entry_path = std::filesystem::relative(dir_entry.path(), in_dir_path_, ec);
 
         if (dir_entry.is_directory()) 
@@ -158,8 +159,9 @@ void ZARWriter::convert_from_iso(const std::filesystem::path& out_zar_path)
 
     XGDLog() << "Writing files to ZAR archive" << XGDLog::Endl;
 
-    for (auto const& dir_entry : image_reader.directory_entries()) 
+    for (auto const& dir_entry : image_reader.directory_entries())
     {
+        check_status_flags();
         std::filesystem::path abs_path = image_reader.name() / dir_entry.path;
         std::filesystem::path entry_path = std::filesystem::relative(abs_path, image_reader.name(), ec);
 

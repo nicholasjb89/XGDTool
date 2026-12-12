@@ -1,3 +1,5 @@
+#include <memory>
+#include "InputHelper/ProcessingControl.h"
 #include <algorithm>
 
 #include "XGD.h"
@@ -5,12 +7,14 @@
 
 void AvlTree::generate_from_filesystem(const std::filesystem::path& in_directory, Node** dir_node) 
 {
-    for (const auto& entry : std::filesystem::directory_iterator(in_directory)) 
+    for (const auto& entry : std::filesystem::directory_iterator(in_directory))
     {
+        ProcessingControl::check_current();
         const auto& entry_path = entry.path();
         const auto& entry_filename = entry_path.filename().string();
 
-        Node* current_node = new Node(entry_filename);
+        auto owned_node = std::make_unique<Node>(entry_filename);
+        Node* current_node = owned_node.get();
         current_node->path = std::filesystem::absolute(entry_path);
 
         if (std::filesystem::is_directory(entry_path)) 
@@ -27,7 +31,6 @@ void AvlTree::generate_from_filesystem(const std::filesystem::path& in_directory
             if (std::filesystem::file_size(entry_path) > UINT32_MAX) 
             {
                 XGDLog(Error) << "Warning: File size exceeds maximum allowed in XISO format:.\nSkipping: " << entry_path.string() << "\n";
-                delete current_node;
                 continue;
             }
 
@@ -38,7 +41,6 @@ void AvlTree::generate_from_filesystem(const std::filesystem::path& in_directory
         } 
         else 
         {
-            delete current_node;
             continue;
         }
 
@@ -46,14 +48,17 @@ void AvlTree::generate_from_filesystem(const std::filesystem::path& in_directory
         {
             throw XGDException(ErrCode::AVL_INSERT, HERE(), entry_path.string());
         }
+        owned_node.release();
     }
 }
 
 void AvlTree::generate_from_directory_entries(std::vector<Xiso::DirectoryEntry>& directory_entries, Node** dir_node) 
 {
-    for (auto it = directory_entries.begin(); it != directory_entries.end(); ) 
+    for (auto it = directory_entries.begin(); it != directory_entries.end(); )
     {
-        Node* current_node = new Node(it->filename);
+        ProcessingControl::check_current();
+        auto owned_node = std::make_unique<Node>(it->filename);
+        Node* current_node = owned_node.get();
         current_node->old_start_sector = it->header.start_sector;
         current_node->file_size = it->header.file_size;
         current_node->path = it->path;
@@ -105,6 +110,7 @@ void AvlTree::generate_from_directory_entries(std::vector<Xiso::DirectoryEntry>&
             throw XGDException(ErrCode::AVL_INSERT, HERE(), "Entry path: " + it->path.string() + " Filename: " + current_node->filename);
         }
 
+        owned_node.release();
         ++it;
     }
 }
@@ -180,7 +186,8 @@ void AvlTree::generate_from_directory_entries(std::vector<Xiso::DirectoryEntry>&
 //         const auto& entry_path = entry.path();
 //         const auto& entry_filename = entry_path.filename().string();
 
-//         Node* current_node = new Node(entry_filename);
+//         auto owned_node = std::make_unique<Node>(entry_filename);
+        Node* current_node = owned_node.get();
 //         auto current_relative_path = std::filesystem::relative(entry_path, std::filesystem::current_path());
 //         bool found = false;
 
@@ -194,8 +201,7 @@ void AvlTree::generate_from_directory_entries(std::vector<Xiso::DirectoryEntry>&
 //         }
 
 //         if (!found) {
-//             delete current_node;
-//             std::cerr << "Failed to find directory entry for: " << entry_path.string() << std::endl;    
+// //             std::cerr << "Failed to find directory entry for: " << entry_path.string() << std::endl;    
 //             std::cerr << "current_relative_path: " << current_relative_path << std::endl;
 //             throw std::runtime_error("Failed to find directory entry for: " + entry_path.string());
 //         }
@@ -210,8 +216,7 @@ void AvlTree::generate_from_directory_entries(std::vector<Xiso::DirectoryEntry>&
 //             total_bytes_ += current_node->file_size;
 //             ++total_files_;
 //         } else {
-//             delete current_node;
-//             continue;
+// //             continue;
 //         }
 
 //         insert_node(dir_node, current_node);

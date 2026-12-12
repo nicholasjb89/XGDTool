@@ -1,3 +1,4 @@
+#include "InputHelper/ProcessingControl.h"
 #include <regex>
 #include <algorithm>
 #include <memory>
@@ -88,6 +89,10 @@ void TitleHelper::initialize()
                 default:
                     break;
             }
+        }
+        catch (const ProcessingCancelled&)
+        {
+            throw;
         }
         catch (const std::exception& error)
         {

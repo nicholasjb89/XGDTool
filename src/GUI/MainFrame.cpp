@@ -34,7 +34,7 @@ wxDEFINE_EVENT(wxEVT_FILE_RESULT, wxThreadEvent);
 wxDEFINE_EVENT(wxEVT_DATABASE_COMPLETED, wxThreadEvent);
 
 
-wxGauge* MainFrame::current_progress_bar_ = nullptr;
+thread_local MainFrame* MainFrame::worker_log_target_ = nullptr;
 
 MainFrame::MainFrame(const wxString& title, const wxPoint& pos, const wxSize& size)
     : wxFrame(nullptr, wxID_ANY, title, pos, size) 
@@ -49,30 +49,53 @@ MainFrame::MainFrame(const wxString& title, const wxPoint& pos, const wxSize& si
     Bind(wxEVT_UPDATE_CURRENT_STAGE, &MainFrame::on_update_current_stage, this);
     Bind(wxEVT_FILE_RESULT, &MainFrame::on_file_result, this);
     Bind(wxEVT_DATABASE_COMPLETED, &MainFrame::on_database_completed, this);
+    Bind(wxEVT_CLOSE_WINDOW, &MainFrame::on_close, this);
     refresh_database_status();
 }
 
 void MainFrame::stop_all_processing()
 {
-    if ((current_status_ == Status::PROCESSING || current_status_ == Status::PAUSED) && input_helper_)
-    {
-        const bool paused = current_status_ == Status::PAUSED;
-        current_status_ = Status::CANCELED;
-        if (paused)
-            input_helper_->resume_processing();
-        input_helper_->cancel_processing();
-    }
-
+    if (input_helper_)
+        input_helper_->cancel_processing(); // wakes paused workers as well
     if (processing_thread_ && processing_thread_->joinable())
-    {
         processing_thread_->join();
-        processing_thread_.reset();
-    }
+    processing_thread_.reset();
+    input_helper_.reset();
 }
 
 MainFrame::~MainFrame()
 {
     stop_all_processing();
+}
+
+void MainFrame::on_close(wxCloseEvent& event)
+{
+    if (!processing_thread_)
+    {
+        Destroy();
+        return;
+    }
+
+    closing_ = true;
+    if (input_helper_)
+    {
+        input_helper_->cancel_processing();
+        current_status_ = Status::CANCELED;
+    }
+
+    if (event.CanVeto())
+    {
+        // Keep the frame/event target alive until the worker has stopped.
+        // Completion handles destruction on the GUI thread.
+        event.Veto();
+        update_button_states();
+        status_field_->SetValue("Closing - waiting for processing to stop...");
+        return;
+    }
+
+    // OS shutdown or another non-vetoable close: join before destruction.
+    stop_all_processing();
+    Destroy();
 }
 
 void MainFrame::on_pause_process(wxCommandEvent& event)
@@ -107,23 +130,13 @@ void MainFrame::on_pause_process(wxCommandEvent& event)
     update_button_states();
 }
 
-void MainFrame::on_cancel_process(wxCommandEvent& event)
+void MainFrame::on_cancel_process(wxCommandEvent&)
 {
-    if (current_status_ == Status::PAUSED)
-    {
-        input_helper_->resume_processing();
-    }
-    else if (current_status_ != Status::PROCESSING)
-    {
+    if (current_status_ != Status::PROCESSING && current_status_ != Status::PAUSED)
         return;
-    }
-
     current_status_ = Status::CANCELED;
-    
     if (input_helper_)
-    {
         input_helper_->cancel_processing();
-    }
     update_button_states();
     status_field_->SetValue("Cancelling...");
 }
@@ -177,6 +190,7 @@ void MainFrame::on_process_all(wxCommandEvent& event)
 
     total_progress_bar_->SetRange(input_helper_->input_infos().size());
     total_progress_bar_->SetValue(0);
+    update_current_progress_bar(0, 100);
 
     current_status_ = Status::PROCESSING;
     update_button_states();
@@ -196,61 +210,86 @@ void MainFrame::on_process_all(wxCommandEvent& event)
 
 void MainFrame::process_files()
 {
-    uint64_t total = input_helper_->input_infos().size();
-    uint64_t progress = 0;
-
-    for (const auto& input_info : input_helper_->input_infos())
+    worker_log_target_ = this;
+    std::string unexpected_error;
+    try
     {
-        if (current_status_ == Status::CANCELED)
-            break;
-        auto result = input_helper_->process_single(input_info);
-        auto* result_event = new wxThreadEvent(wxEVT_FILE_RESULT);
-        result_event->SetInt(static_cast<int>(progress));
-        result_event->SetPayload(result);
-        wxQueueEvent(this, result_event);
-        progress++;
+        const uint64_t total = input_helper_->input_infos().size();
+        uint64_t progress = 0;
+        for (const auto& input_info : input_helper_->input_infos())
+        {
+            if (input_helper_->cancellation_requested())
+                break;
+            auto result = input_helper_->process_single(input_info);
+            const bool cancelled = result.cancelled;
+            auto* result_event = new wxThreadEvent(wxEVT_FILE_RESULT);
+            result_event->SetInt(static_cast<int>(progress));
+            result_event->SetPayload(result);
+            wxQueueEvent(this, result_event);
+            ++progress;
 
-        wxThreadEvent* total_progress_event = new wxThreadEvent(wxEVT_UPDATE_TOTAL_PROGRESS);
-        total_progress_event->SetPayload(std::make_pair(progress, total));
-        wxQueueEvent(this, total_progress_event);
+            auto* total_event = new wxThreadEvent(wxEVT_UPDATE_TOTAL_PROGRESS);
+            total_event->SetPayload(std::make_pair(progress, total));
+            wxQueueEvent(this, total_event);
+            if (cancelled)
+                break;
+        }
     }
-
-    wxThreadEvent* thread_completed_event = new wxThreadEvent(wxEVT_THREAD_COMPLETED);
-    wxQueueEvent(this, thread_completed_event);
+    catch (const std::exception& e)
+    {
+        unexpected_error = e.what();
+    }
+    catch (...)
+    {
+        unexpected_error = "Unexpected processing error";
+    }
+    worker_log_target_ = nullptr;
+    auto* completed = new wxThreadEvent(wxEVT_THREAD_COMPLETED);
+    completed->SetPayload(unexpected_error);
+    wxQueueEvent(this, completed);
 }
 
 void MainFrame::on_thread_completed(wxThreadEvent& event)
 {
-    if (processing_thread_ && processing_thread_->joinable())
-    {
+    if (!processing_thread_ || !input_helper_)
+        return;
+    if (processing_thread_->joinable())
         processing_thread_->join();
-        processing_thread_.reset();
+    processing_thread_.reset();
+
+    const bool cancelled = input_helper_->cancellation_requested();
+    const auto counts = input_helper_->summary();
+    const auto remaining = input_helper_->input_infos().size() -
+        counts.converted - counts.skipped - counts.failed - counts.cancelled;
+    const auto error = event.GetPayload<std::string>();
+    input_helper_.reset();
+
+    if (closing_)
+    {
+        Destroy();
+        return;
     }
 
-    const bool cancelled = current_status_ == Status::CANCELED;
-    const auto counts = input_helper_->summary();
-    const bool failed = counts.failed != 0;
-    const auto remaining = input_helper_->input_infos().size() -
-        counts.converted - counts.skipped - counts.failed;
-    wxString message = cancelled ? "Cancelled" : "Complete";
+    wxString message = !error.empty() ? "Stopped with error" : cancelled ? "Cancelled" : "Complete";
     message += wxString::Format(" | Converted: %llu | Skipped: %llu | Failed: %llu",
         static_cast<unsigned long long>(counts.converted),
         static_cast<unsigned long long>(counts.skipped),
         static_cast<unsigned long long>(counts.failed));
+    if (counts.cancelled)
+        message += wxString::Format(" | Cancelled: %llu", static_cast<unsigned long long>(counts.cancelled));
     if (remaining)
         message += wxString::Format(" | Remaining: %llu", static_cast<unsigned long long>(remaining));
     status_field_->SetValue(message);
 
     current_status_ = Status::IDLE;
     update_button_states();
-    if (!cancelled && !failed)
+    if (!cancelled && !counts.failed && error.empty())
         update_current_progress_bar(100, 100);
-
-    if (failed && !cancelled)
+    if (!error.empty())
+        wxMessageBox(display_text(error), "Processing stopped", wxOK | wxICON_ERROR, this);
+    else if (counts.failed && !cancelled)
         wxMessageBox("One or more inputs failed. Double-click the result in the file list to see the actual error.",
                      "Conversion errors", wxOK | wxICON_WARNING, this);
-
-    input_helper_.reset();
 }
 
 void MainFrame::on_add_files(wxCommandEvent&)
@@ -456,7 +495,12 @@ void MainFrame::on_file_result(wxThreadEvent& event)
         return;
     auto& entry = queue_[index];
     const auto result = event.GetPayload<InputHelper::ProcessResult>();
-    if (!result.skipped_output.empty())
+    if (result.cancelled)
+    {
+        entry.result = "Cancelled";
+        entry.result_details = "Conversion cancelled before publication. Retry to process again.";
+    }
+    else if (!result.skipped_output.empty())
     {
         entry.result = "Skipped - already exists";
         entry.result_details = "Existing output (not modified):\n" + display_path(result.skipped_output);
@@ -519,7 +563,13 @@ void MainFrame::on_update_database(wxCommandEvent&)
         processing_thread_ = std::make_unique<std::thread>([this] {
             std::size_t records = 0;
             std::string error;
-            DatabaseMaintenance::update(TitleDatabase::default_path(), records, error);
+            try {
+                DatabaseMaintenance::update(TitleDatabase::default_path(), records, error);
+            } catch (const std::exception& e) {
+                error = e.what();
+            } catch (...) {
+                error = "Unexpected database update error";
+            }
             auto* event = new wxThreadEvent(wxEVT_DATABASE_COMPLETED);
             event->SetPayload(error);
             wxQueueEvent(this, event);
@@ -539,6 +589,11 @@ void MainFrame::on_database_completed(wxThreadEvent& event)
     if (processing_thread_ && processing_thread_->joinable())
         processing_thread_->join();
     processing_thread_.reset();
+    if (closing_)
+    {
+        Destroy();
+        return;
+    }
     current_status_ = Status::IDLE;
     refresh_database_status();
     update_button_states();
@@ -570,9 +625,11 @@ void MainFrame::on_pick_output_path(wxCommandEvent& event)
 
 void MainFrame::update_progress_bar(uint64_t progress, uint64_t total)
 {
+    if (!worker_log_target_)
+        return;
     wxThreadEvent* event = new wxThreadEvent(wxEVT_UPDATE_CURRENT_PROGRESS);
     event->SetPayload(std::make_pair(progress, total));
-    wxQueueEvent(wxTheApp->GetTopWindow(), event);
+    wxQueueEvent(worker_log_target_, event);
 }
 
 void MainFrame::update_current_progress_bar(uint64_t progress, uint64_t total)
@@ -600,6 +657,8 @@ void MainFrame::update_current_progress_bar(uint64_t progress, uint64_t total)
 
 void MainFrame::on_update_current_progress(wxThreadEvent& event)
 {
+    if (current_status_ != Status::PROCESSING || closing_)
+        return;
     auto data = event.GetPayload<std::pair<uint64_t, uint64_t>>();
     uint64_t progress = data.first;
     uint64_t total = data.second;
@@ -622,9 +681,11 @@ void MainFrame::on_update_total_progress(wxThreadEvent& event)
 
 void MainFrame::update_status_field(const std::string status)
 {
+    if (!worker_log_target_)
+        return;
     wxThreadEvent* event = new wxThreadEvent(wxEVT_UPDATE_CURRENT_STAGE);
     event->SetPayload(status);
-    wxQueueEvent(wxTheApp->GetTopWindow(), event);
+    wxQueueEvent(worker_log_target_, event);
 }
 
 void MainFrame::on_update_current_stage(wxThreadEvent& event)
@@ -699,9 +760,9 @@ void MainFrame::update_controls_state()
 
 void MainFrame::update_button_states()
 {
-    const bool processing = current_status_ != Status::IDLE;
+    const bool processing = closing_ || current_status_ != Status::IDLE;
     const bool paused = current_status_ == Status::PAUSED;
-    const bool convertible = current_status_ == Status::PROCESSING || paused;
+    const bool convertible = !closing_ && (current_status_ == Status::PROCESSING || paused);
 
     process_buttons_.pause->SetLabel(!paused ? "Pause" : "Resume");
 

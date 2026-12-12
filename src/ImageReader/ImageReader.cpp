@@ -1,3 +1,4 @@
+#include "InputHelper/ProcessingControl.h"
 #include <algorithm>
 #include <deque>
 #include <set>
@@ -170,6 +171,7 @@ void ImageReader::populate_directory_entries(bool exe_only)
 
     while (!pending.empty())
     {
+        ProcessingControl::check_current();
         auto current = std::move(pending.front());
         pending.pop_front();
         const uint64_t relative = current.offset * sizeof(uint32_t);
@@ -303,6 +305,7 @@ bool ImageReader::get_security_sectors(std::unordered_set<uint32_t>& out_securit
     
     for (uint32_t sector_index = 0; sector_index <= end_sector; ++sector_index) 
     {
+        ProcessingControl::check_current();
         uint32_t current_sector = sector_offset + sector_index;
         read_sector(current_sector, sector_buffer.data());
 

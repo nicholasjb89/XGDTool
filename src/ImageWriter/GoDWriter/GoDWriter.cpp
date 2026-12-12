@@ -86,8 +86,9 @@ void GoDWriter::write_padding_sectors(std::vector<std::unique_ptr<std::ofstream>
 {
     std::vector<char> pad_sector(Xiso::SECTOR_SIZE, pad_byte);
 
-    for (uint32_t i = 0; i < num_sectors; ++i) 
+    for (uint32_t i = 0; i < num_sectors; ++i)
     {
+        check_status_flags();
         Remap remapped = remap_sector(start_sector + i);
         out_files[remapped.file_index]->seekp(remapped.offset, std::ios::beg);
         out_files[remapped.file_index]->write(pad_sector.data(), Xiso::SECTOR_SIZE);
@@ -134,6 +135,7 @@ std::vector<std::filesystem::path> GoDWriter::write_data_files_from_avl(AvlTree&
 
     for (size_t i = 0; i < avl_entries.size(); ++i)
     {
+        check_status_flags();
         if (avl_entries[i].offset != static_cast<uint64_t>(current_out_sector) * Xiso::SECTOR_SIZE) 
         {
             throw XGDException(ErrCode::MISC, HERE(), "GoD file has become misaligned");
@@ -410,8 +412,9 @@ void GoDWriter::write_hashtables(const std::vector<std::filesystem::path>& part_
 
         std::vector<SHA1Hash> master_hashtable;
 
-        for (uint32_t i = 0; i < sub_hashtables; ++i) 
+        for (uint32_t i = 0; i < sub_hashtables; ++i)
         {
+            check_status_flags();
             uint32_t blocks_in_sht = 0;
             std::vector<char> block_buffer(GoD::BLOCK_SIZE, 0);
             std::vector<SHA1Hash> sub_hashtable;
@@ -469,8 +472,9 @@ GoDWriter::SHA1Hash GoDWriter::finalize_hashtables(const std::vector<std::filesy
 
     SHA1Hash final_mht_hash;
 
-    for (size_t i = part_paths.size() - 1; i > 0; i--) 
+    for (size_t i = part_paths.size() - 1; i > 0; i--)
     {
+        check_status_flags();
         std::ifstream current_part = std::ifstream(part_paths[i], std::ios::binary);
         if (!current_part.is_open()) 
         {

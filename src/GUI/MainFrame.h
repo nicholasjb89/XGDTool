@@ -86,7 +86,10 @@ private:
         wxButton* cancel{nullptr};
     };
 
-    std::atomic<Status> current_status_{Status::IDLE};
+    // GUI-thread-only state. Worker cancellation is owned by InputHelper.
+    Status current_status_{Status::IDLE};
+    bool closing_{false};
+    static thread_local MainFrame* worker_log_target_;
     std::unique_ptr<std::thread> processing_thread_{nullptr};
     std::unique_ptr<InputHelper> input_helper_{nullptr};
     struct QueueEntry {
@@ -122,7 +125,7 @@ private:
     SettingsCheckBoxes out_settings_cbs_;
     ProcessButtons process_buttons_;
 
-    static wxGauge* current_progress_bar_;
+    wxGauge* current_progress_bar_{nullptr};
     wxGauge* total_progress_bar_{nullptr};
 
     void on_add_files(wxCommandEvent& event);
@@ -154,6 +157,7 @@ private:
     void update_button_states();
     OutputSettings parse_ui_settings();
     void stop_all_processing();
+    void on_close(wxCloseEvent& event);
 
     void create_frame();
     wxBoxSizer* create_out_format_radio_box(wxPanel* panel);
