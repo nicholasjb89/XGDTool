@@ -38,15 +38,37 @@ release. Windows validation is deferred, not a release blocker.
   establish comprehensive GUI coverage, emulator compatibility, Windows
   compatibility or original disc signature equivalence.
 
+### Final Linux GUI smoke tests
+
+Maintainer-reported results, December 12, 2026, on the RC5A Linux build
+(`57a49c9bd8d82fb45ad4471cf2c80833be5c4327`; subsequent changes were
+documentation only):
+
+| Test | Result |
+| --- | --- |
+| Queue selection | PASS |
+| CSV export | PASS |
+| Pause and resume | PASS |
+| Cancel during conversion | PASS |
+| Cancel while paused | PASS |
+| Close during conversion | PASS |
+| Close while paused | PASS |
+| Existing output protection | PASS |
+| File extraction | PASS |
+
+All nine smoke tests passed. The earlier real-world disk-full recovery
+also passed. These are maintainer-reported functional checks, not a claim
+of exhaustive coverage or independent reproduction. Toolchain versions
+and final packaged artifact validation remain outstanding.
+
 Do not publish private source paths or game data in release notes.
 
 ## Required release gates
 
 - [x] Clean Linux x64 CLI build, all seven CTest tests, full synthetic suite
   (maintainer reported all tests passed at RC5A).
-- [ ] Clean Linux x64 GUI build; checked queue, CSV export, extraction,
-  cancellation while paused, close during conversion, existing-output skip
-  and disk-full cleanup/retry smoke tests.
+- [x] Clean Linux x64 GUI build and smoke tests (maintainer reported 9/9
+  passing on December 12, 2026; disk-full recovery previously demonstrated).
 - [ ] Record exact tested commit, platform/toolchain, build mode and results.
   Keep real-world filesystem verification separate from emulator launch/play.
 - [ ] Review licensing/provenance of inherited code, bundled attach.xbe,
