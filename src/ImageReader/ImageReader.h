@@ -39,6 +39,7 @@ public:
 
 protected:
     virtual void read_volume_descriptor(uint64_t offset, size_t size, char* out_buffer);
+    virtual uint64_t stored_data_begin() { return image_offset(); }
 
 private:
     std::vector<Xiso::DirectoryEntry> directory_entries_;
@@ -50,6 +51,8 @@ private:
     Platform platform_{Platform::UNKNOWN};
     Xiso::FileTime file_time_{};
 
+    void validate_extent(uint64_t position, uint64_t size);
+    Xiso::DirectoryEntry root_directory();
     void populate_directory_entries(bool exe_only);
     void populate_data_sectors();
     bool get_security_sectors(std::unordered_set<uint32_t>& out_security_sectors);

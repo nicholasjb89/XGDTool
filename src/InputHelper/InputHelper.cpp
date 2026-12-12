@@ -176,6 +176,11 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
         if (!relative.empty() && *relative.begin() != "..")
             throw std::runtime_error("Output directory must be outside the extracted game directory");
     }
+    // Validate the complete filesystem even when copying raw sectors.
+    // Do this after the skip check and before creating a staged image.
+    if (image_reader)
+        image_reader->directory_entries();
+
     OutputStage stage(out_path.parent_path());
     const auto staged_path = stage.root() / out_path.filename();
 

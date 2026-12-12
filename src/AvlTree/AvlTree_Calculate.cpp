@@ -124,53 +124,15 @@ uint64_t AvlTree::calculate_iso_size(Node* root_node)
             collect_nodes(node, context, depth);
         }, &avl_nodes, 0);
 
-    auto max_it = std::max_element(avl_nodes.begin(), avl_nodes.end(), [](Node* a, Node* b) 
-    {
-        return a->start_sector < b->start_sector;
-    });
-
+    // All allocated extents count, including padded directory tables.
+    // Empty files may share their start sector with the next allocation.
+    // Selecting only the node with the highest start sector is ambiguous.
     uint64_t out_iso_size = 0;
-
-    if (max_it != avl_nodes.end()) 
+    for (const auto* node : avl_nodes)
     {
-        out_iso_size = (*max_it)->start_sector * Xiso::SECTOR_SIZE;
-        out_iso_size += (*max_it)->file_size;
-        if (out_iso_size % Xiso::SECTOR_SIZE) 
-        {
-            out_iso_size += Xiso::SECTOR_SIZE - (out_iso_size % Xiso::SECTOR_SIZE);
-        }
-    } 
-    else 
-    {
-        throw XGDException(ErrCode::ISO_INVALID, HERE(), "Input XISO contains no files");
+        const uint64_t end = (node->start_sector + num_sectors(node->file_size)) * Xiso::SECTOR_SIZE;
+        out_iso_size = std::max(out_iso_size, end);
     }
-
-    std::sort(avl_nodes.begin(), avl_nodes.end(), [](Node* a, Node* b) 
-    {
-        return a->directory_start < b->directory_start;
-    });
-
-    uint64_t current_dir_start = 0;
-    uint64_t offset_in_file = 0;
-
-    for (const auto& node : avl_nodes) 
-    {
-        if (node->directory_start != current_dir_start) 
-        {
-            offset_in_file = node->directory_start * Xiso::SECTOR_SIZE;
-            current_dir_start = node->directory_start;
-        }
-
-        uint64_t padding_len = node->offset + node->directory_start - offset_in_file;
-        uint64_t entry_size = (2 * sizeof(uint16_t)) + (2 * sizeof(uint32_t)) + (2 * sizeof(uint8_t)) + std::min(node->filename.size(), static_cast<size_t>(UINT8_MAX));
-        offset_in_file += padding_len + entry_size;
-
-        if (offset_in_file > out_iso_size) 
-        {
-            out_iso_size = offset_in_file;
-        }
-    }
-
     if (out_iso_size % Xiso::FILE_MODULUS) 
     {
         out_iso_size += Xiso::FILE_MODULUS - (out_iso_size % Xiso::FILE_MODULUS);

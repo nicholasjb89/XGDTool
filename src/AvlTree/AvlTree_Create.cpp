@@ -93,16 +93,11 @@ void AvlTree::generate_from_directory_entries(std::vector<Xiso::DirectoryEntry>&
                 current_node->subdirectory = EMPTY_SUBDIRECTORY;
             }
         } 
-        else if (it->header.file_size > 0) 
+        else
         {
+            // A zero-byte file still needs a directory entry, but no data sectors.
             total_bytes_ += current_node->file_size;
             ++total_files_;
-        } 
-        else 
-        {
-            delete current_node;
-            ++it;
-            continue;
         }
 
         if (insert_node(dir_node, current_node) == AvlTree::Result::Error) 

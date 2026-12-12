@@ -43,6 +43,10 @@ private:
 
     void detect_layout();
     void read_volume_descriptor(uint64_t offset, size_t size, char* out_buffer) override;
+    uint64_t stored_data_begin() override {
+        return enhanced_gdf_ && start_data_sector_ >= 2 ?
+            (start_data_sector_ - 2) * Xiso::SECTOR_SIZE : 0;
+    }
 
     void populate_data_files(const std::filesystem::path& in_directory, int search_depth);
 

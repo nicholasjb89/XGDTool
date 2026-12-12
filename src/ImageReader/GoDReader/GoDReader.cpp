@@ -23,8 +23,22 @@ GoDReader::GoDReader(const std::vector<std::filesystem::path>& in_god_directory)
 
     std::sort(in_god_data_paths_.begin(), in_god_data_paths_.end(), [](const auto& a, const auto& b) 
     {
-        return a.string() < b.string();
+        return StringUtils::to_lower(a.filename().string()) <
+               StringUtils::to_lower(b.filename().string());
     });
+
+    // Apply the same numbering and package containment rules to both
+    // standard and Enhanced GDF layouts before opening any fragments.
+    const auto data_dir = in_god_data_paths_.front().parent_path();
+    for (size_t i = 0; i < in_god_data_paths_.size(); ++i)
+    {
+        const auto number = std::to_string(i);
+        const auto expected = "data" + std::string(number.size() < 4 ? 4 - number.size() : 0, '0') + number;
+        const auto& path = in_god_data_paths_[i];
+        if (path.parent_path() != data_dir || StringUtils::to_lower(path.filename().string()) != expected)
+            throw XGDException(ErrCode::ISO_INVALID, HERE(),
+                "Missing, unexpected or mixed SVOD data fragment: " + path.string());
+    }
 
     for (const auto& data_path : in_god_data_paths_) 
     {
@@ -107,6 +121,8 @@ void GoDReader::populate_data_files(const std::filesystem::path& in_directory, i
     }
     for (const auto& entry : std::filesystem::directory_iterator(in_directory)) 
     {
+        if (entry.is_symlink())
+            continue; // Never mix a package with externally linked fragments.
         if (entry.is_regular_file())
         {
             // Only fragment basenames qualify. A parent directory containing
@@ -149,7 +165,7 @@ void GoDReader::detect_layout()
     const auto data_dir = in_god_data_paths_.front().parent_path();
     auto header_path = data_dir;
     header_path.replace_extension();
-    if (data_dir.extension() == ".data" &&
+    if (StringUtils::to_lower(data_dir.extension().string()) == ".data" &&
         std::filesystem::is_regular_file(header_path))
     {
         std::ifstream header(header_path, std::ios::binary);
@@ -182,20 +198,6 @@ void GoDReader::detect_layout()
                 {
                     throw XGDException(ErrCode::ISO_INVALID, HERE(),
                         "SVOD header fragment count does not match files on disk.");
-                }
-                for (size_t i = 0; i < in_god_data_paths_.size(); ++i)
-                {
-                    const std::string number = std::to_string(i);
-                    const std::string expected = "Data" +
-                        std::string(number.size() < 4 ? 4 - number.size() : 0, '0') + number;
-                    if (in_god_data_paths_[i].parent_path() != data_dir ||
-                        StringUtils::to_lower(in_god_data_paths_[i].filename().string()) !=
-                            StringUtils::to_lower(expected))
-                    {
-                        throw XGDException(ErrCode::ISO_INVALID, HERE(),
-                            "Missing, unexpected or mixed SVOD data fragment: " +
-                            in_god_data_paths_[i].string());
-                    }
                 }
                 return;
             }

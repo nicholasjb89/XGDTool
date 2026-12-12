@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <deque>
+#include <set>
 
 #include "ImageReader/XisoReader/XisoReader.h"
 #include "ImageReader/CCIReader/CCIReader.h"
@@ -132,196 +134,152 @@ const std::unordered_set<uint32_t>& ImageReader::data_sectors()
     return data_sectors_;
 }
 
-void ImageReader::populate_directory_entries(bool exe_only) 
+void ImageReader::validate_extent(uint64_t position, uint64_t size)
 {
-    directory_entries_.clear();
+    if (size == 0)
+        return; // Empty files/directories do not reference payload sectors.
+    const uint64_t end = uint64_t(total_sectors()) * Xiso::SECTOR_SIZE;
+    if (position < stored_data_begin() || position >= end || size > end - position)
+        throw XGDException(ErrCode::ISO_INVALID, HERE(), "Filesystem extent out of bounds");
+}
 
-    Xiso::DirectoryEntry root_entry;
-    read_volume_descriptor(Xiso::MAGIC_DATA_LEN, sizeof(uint32_t) * 2, reinterpret_cast<char*>(&root_entry.header.start_sector));
+Xiso::DirectoryEntry ImageReader::root_directory()
+{
+    Xiso::DirectoryEntry root{};
+    read_volume_descriptor(Xiso::MAGIC_DATA_LEN, sizeof(uint32_t) * 2,
+                           reinterpret_cast<char*>(&root.header.start_sector));
+    EndianUtils::little_32(root.header.start_sector);
+    EndianUtils::little_32(root.header.file_size);
+    root.position = uint64_t(root.header.start_sector) * Xiso::SECTOR_SIZE;
+    validate_extent(image_offset() + root.position, root.header.file_size);
+    if (root.header.file_size < sizeof(Xiso::DirectoryEntry::Header))
+        throw XGDException(ErrCode::ISO_INVALID, HERE(), "Invalid root directory size");
+    return root;
+}
 
-    root_entry.offset = 0;
-    root_entry.position = static_cast<uint64_t>(root_entry.header.start_sector) * Xiso::SECTOR_SIZE;
-    root_entry.path = "";
+void ImageReader::populate_directory_entries(bool exe_only)
+{
+    // Commit the cache only after a complete successful traversal. Preview
+    // may stop at the executable; it must not erase a valid full cache.
+    std::vector<Xiso::DirectoryEntry> parsed;
+    std::deque<Xiso::DirectoryEntry> pending{root_directory()};
+    std::unordered_set<uint64_t> visited;
+    std::set<std::filesystem::path> paths;
+    std::unordered_set<uint64_t> directory_tables;
+    directory_tables.insert(pending.front().position);
 
-    std::vector<Xiso::DirectoryEntry> unprocessed_entries;
-    unprocessed_entries.push_back(root_entry);
-    std::unordered_set<uint64_t> visited_executable_nodes;
-
-    while (!unprocessed_entries.empty())
+    while (!pending.empty())
     {
-        Xiso::DirectoryEntry current_entry = unprocessed_entries.front();
-        unprocessed_entries.erase(unprocessed_entries.begin());
+        auto current = std::move(pending.front());
+        pending.pop_front();
+        const uint64_t relative = current.offset * sizeof(uint32_t);
+        const uint64_t size = current.header.file_size;
+        constexpr auto header_size = sizeof(Xiso::DirectoryEntry::Header);
+        if (relative > size || header_size > size - relative)
+            throw XGDException(ErrCode::ISO_INVALID, HERE(), "Directory node header out of bounds");
 
-        if ((current_entry.offset * sizeof(uint32_t)) >= current_entry.header.file_size) 
-        {
+        const uint64_t position = image_offset() + current.position + relative;
+        if (!visited.insert(position).second)
+            throw XGDException(ErrCode::ISO_INVALID, HERE(), "Cyclic or repeated directory node");
+
+        Xiso::DirectoryEntry entry{};
+        read_bytes(position, header_size, reinterpret_cast<char*>(&entry.header));
+        EndianUtils::little_16(entry.header.left_offset);
+        EndianUtils::little_16(entry.header.right_offset);
+        EndianUtils::little_32(entry.header.start_sector);
+        EndianUtils::little_32(entry.header.file_size);
+
+        // An empty directory emitted by the writer is a padded sector.
+        if (entry.header.left_offset == Xiso::PAD_SHORT)
             continue;
-        }
 
-        uint64_t current_position = image_offset() + current_entry.position + (current_entry.offset * sizeof(uint32_t));
+        const size_t length = entry.header.name_length;
+        if (!length || length > size - relative - header_size)
+            throw XGDException(ErrCode::ISO_INVALID, HERE(), "Directory entry name out of bounds");
+        entry.filename.resize(length);
+        read_bytes(position + header_size, length, entry.filename.data());
+        if (entry.filename.find('\0') != std::string::npos)
+            throw XGDException(ErrCode::ISO_INVALID, HERE(), "Invalid directory entry name");
 
-        // Queue previews search only the root directory for its executable.
-        // Detect corrupt cyclic directory links rather than looping forever.
-        if (exe_only && !visited_executable_nodes.insert(current_position).second)
-            throw XGDException(ErrCode::ISO_INVALID, HERE(), "Cyclic executable directory entries");
+        auto queue_link = [&](uint16_t link) {
+            if (!link)
+                return;
+            const uint64_t next = uint64_t(link) * sizeof(uint32_t);
+            if (next > size || header_size > size - next)
+                throw XGDException(ErrCode::ISO_INVALID, HERE(), "Directory link out of bounds");
+            auto sibling = current;
+            sibling.offset = link;
+            pending.push_back(std::move(sibling));
+        };
+        queue_link(entry.header.left_offset);
+        queue_link(entry.header.right_offset);
 
-        Xiso::DirectoryEntry read_entry;
-        read_bytes(current_position, sizeof(Xiso::DirectoryEntry::Header), reinterpret_cast<char*>(&read_entry.header));
-
-        std::vector<char> filename_buffer(std::min(read_entry.header.name_length, static_cast<uint8_t>(UINT8_MAX)));
-        read_bytes(current_position + sizeof(Xiso::DirectoryEntry::Header), filename_buffer.size(), filename_buffer.data());
-        read_entry.filename.assign(filename_buffer.data(), filename_buffer.size());
-
-        if (read_entry.header.left_offset == Xiso::PAD_BYTE)
-        {
-            continue;
-        }
-
-        if (read_entry.header.left_offset != 0)
-        {
-            current_entry.offset = static_cast<uint64_t>(read_entry.header.left_offset);
-            unprocessed_entries.push_back(current_entry);
-        }
+        const bool directory = (entry.header.attributes & Xiso::ATTRIBUTE_DIRECTORY) != 0;
+        entry.path = current.path / entry.filename;
+        entry.position = uint64_t(entry.header.start_sector) * Xiso::SECTOR_SIZE;
+        entry.offset = 0;
+        validate_extent(image_offset() + entry.position, entry.header.file_size);
 
         if (exe_only)
         {
-            if (!(read_entry.header.attributes & Xiso::ATTRIBUTE_DIRECTORY) && read_entry.header.file_size > 0)
+            const auto filename = StringUtils::to_lower(entry.filename);
+            if (!directory && entry.header.file_size > 0 &&
+                (filename == "default.xex" || filename == "default.xbe"))
             {
-                if (StringUtils::case_insensitive_search(read_entry.filename, "default.xex") ||
-                    StringUtils::case_insensitive_search(read_entry.filename, "default.xbe"))
-                {
-                    read_entry.path = read_entry.filename;
-                    executable_entry_ = read_entry;
-                    return;
-                } 
+                executable_entry_ = std::move(entry);
+                return;
             }
-        }
-        else
-        {
-            if (read_entry.header.attributes & Xiso::ATTRIBUTE_DIRECTORY)
-            {
-                Xiso::DirectoryEntry dir_entry = read_entry;
-                dir_entry.offset = 0;
-                dir_entry.position = static_cast<uint64_t>(read_entry.header.start_sector) * Xiso::SECTOR_SIZE;
-                dir_entry.path = current_entry.path / read_entry.filename;
-                directory_entries_.push_back(dir_entry);
-
-                if (read_entry.header.file_size > 0) 
-                {
-                    unprocessed_entries.push_back(dir_entry);
-                }  
-            }
-            else if (read_entry.header.file_size > 0) 
-            {
-                read_entry.path = current_entry.path / read_entry.filename;
-                directory_entries_.push_back(read_entry);
-            }
+            continue;
         }
 
-        if (read_entry.header.right_offset != 0) 
+        if (!paths.insert(entry.path).second)
+            throw XGDException(ErrCode::ISO_INVALID, HERE(), "Duplicate filesystem path");
+        if (directory && entry.header.file_size > 0)
         {
-            current_entry.offset = static_cast<uint64_t>(read_entry.header.right_offset);
-            unprocessed_entries.push_back(current_entry);
+            if (!directory_tables.insert(entry.position).second)
+                throw XGDException(ErrCode::ISO_INVALID, HERE(), "Cyclic or repeated directory table");
+            pending.push_back(entry);
         }
+        // Retain empty files and directories as actual filesystem entries.
+        parsed.push_back(std::move(entry));
     }
 
-    if (exe_only) 
-    {
+    if (exe_only)
         throw XGDException(ErrCode::MISC, HERE(), "No executable found in GoD image");
-    }
 
-    std::sort(directory_entries_.begin(), directory_entries_.end(), [](const Xiso::DirectoryEntry& a, const Xiso::DirectoryEntry& b) 
-    {
-        bool a_is_dir = a.header.attributes & Xiso::ATTRIBUTE_DIRECTORY;
-        bool b_is_dir = b.header.attributes & Xiso::ATTRIBUTE_DIRECTORY;
-        
-        if (a_is_dir != b_is_dir) 
-        {
+    std::sort(parsed.begin(), parsed.end(), [](const auto& a, const auto& b) {
+        const bool a_is_dir = a.header.attributes & Xiso::ATTRIBUTE_DIRECTORY;
+        const bool b_is_dir = b.header.attributes & Xiso::ATTRIBUTE_DIRECTORY;
+        if (a_is_dir != b_is_dir)
             return a_is_dir > b_is_dir;
-        }
-
         return a.path < b.path;
     });
+    directory_entries_.swap(parsed);
 }
 
-void ImageReader::populate_data_sectors() 
+void ImageReader::populate_data_sectors()
 {
-    data_sectors_.clear();
+    // Use the same checked traversal as listing and reauthoring. In
+    // particular, never subtract an unvalidated child offset from a size.
+    const auto& entries = directory_entries();
+    const auto root = root_directory();
+    std::unordered_set<uint32_t> sectors;
+    const uint64_t sector_offset = image_offset() / Xiso::SECTOR_SIZE;
+    const uint64_t header_sector = sector_offset + Xiso::MAGIC_OFFSET / Xiso::SECTOR_SIZE;
+    sectors.insert(static_cast<uint32_t>(header_sector));
+    sectors.insert(static_cast<uint32_t>(header_sector + 1));
 
-    uint32_t sector_offset = static_cast<uint32_t>(image_offset() / Xiso::SECTOR_SIZE);
-    uint32_t header_sector = sector_offset + static_cast<uint32_t>(Xiso::MAGIC_OFFSET / Xiso::SECTOR_SIZE);
-
-    data_sectors_.insert(header_sector);
-    data_sectors_.insert(header_sector + 1);
-
-    Xiso::DirectoryEntry root_entry;
-    read_volume_descriptor(Xiso::MAGIC_DATA_LEN, sizeof(uint32_t) * 2, reinterpret_cast<char*>(&root_entry.header.start_sector));
-
-    root_entry.offset = 0;
-    root_entry.position = static_cast<uint64_t>(root_entry.header.start_sector) * Xiso::SECTOR_SIZE;
-
-    std::vector<Xiso::DirectoryEntry> unprocessed_entries;
-    unprocessed_entries.push_back(root_entry);
-
-    XGDLog() << "Reading data sectors" << XGDLog::Endl;
-
-    while (!unprocessed_entries.empty()) 
-    {
-        Xiso::DirectoryEntry current_entry = unprocessed_entries.front();
-        unprocessed_entries.erase(unprocessed_entries.begin());
-
-        uint64_t current_position = image_offset() + current_entry.position + (current_entry.offset * sizeof(uint32_t));
-
-        for (auto i = current_position >> 11; i < (current_position >> 11) + ((current_entry.header.file_size - (current_entry.offset * 4) + 2047) >> 11); i++) 
-        {
-            data_sectors_.insert(static_cast<uint32_t>(i));
-        }
-
-        if ((current_entry.offset * 4) >= current_entry.header.file_size) 
-        {
-            continue;
-        }
-
-        Xiso::DirectoryEntry read_entry;
-        read_bytes(current_position, sizeof(Xiso::DirectoryEntry::Header), reinterpret_cast<char*>(&read_entry.header));
-
-        if (read_entry.header.left_offset == Xiso::PAD_SHORT) 
-        {
-            continue;
-        }
-
-        if (read_entry.header.left_offset != 0) 
-        {
-            current_entry.offset = static_cast<uint64_t>(read_entry.header.left_offset);
-            unprocessed_entries.push_back(current_entry);
-        }
-
-        if ((read_entry.header.attributes & Xiso::ATTRIBUTE_DIRECTORY) != 0) 
-        {
-            if (read_entry.header.file_size > 0) 
-            {
-                Xiso::DirectoryEntry dir_entry = read_entry;
-                dir_entry.offset = 0;
-                dir_entry.position = static_cast<uint64_t>(read_entry.header.start_sector) * Xiso::SECTOR_SIZE;
-                unprocessed_entries.push_back(dir_entry);
-            }
-        } 
-        else 
-        {
-            if (read_entry.header.file_size > 0) 
-            {
-                for (auto i = sector_offset + read_entry.header.start_sector; i < sector_offset + read_entry.header.start_sector + ((read_entry.header.file_size + Xiso::SECTOR_SIZE - 1) / Xiso::SECTOR_SIZE); i++) 
-                {
-                    data_sectors_.insert(static_cast<uint32_t>(i));
-                }
-            }
-        }
-
-        if (read_entry.header.right_offset != 0) 
-        {
-            current_entry.offset = static_cast<uint64_t>(read_entry.header.right_offset);
-            unprocessed_entries.push_back(current_entry);
-        }
-    }
+    auto add_extent = [&](const Xiso::DirectoryEntry& entry) {
+        const uint64_t count = (uint64_t(entry.header.file_size) + Xiso::SECTOR_SIZE - 1) /
+            Xiso::SECTOR_SIZE;
+        const uint64_t first = sector_offset + entry.header.start_sector;
+        for (uint64_t i = 0; i < count; ++i)
+            sectors.insert(static_cast<uint32_t>(first + i));
+    };
+    add_extent(root);
+    for (const auto& entry : entries)
+        add_extent(entry);
+    data_sectors_.swap(sectors);
 }
 
 bool ImageReader::get_security_sectors(std::unordered_set<uint32_t>& out_security_sectors) 

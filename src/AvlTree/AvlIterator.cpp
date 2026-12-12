@@ -13,7 +13,7 @@ AvlIterator::AvlIterator(AvlTree& avl_tree)
 
     for (auto node : avl_nodes) 
     {
-        if (!node->subdirectory) 
+        if (!node->subdirectory && node->file_size != 0) 
         {
             avl_entries_.push_back({ node->start_sector * Xiso::SECTOR_SIZE, false, node }); // file nodes
         }
