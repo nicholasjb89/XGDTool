@@ -110,11 +110,10 @@ def run(binary, *args, fail=None, env=None):
     p = subprocess.run([str(binary), *map(str,args)], stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120, env=env)
     log = p.stdout
-    # The current CLI can exit 0 even when processing failed.
     if p.returncode < 0:
         raise AssertionError(f"Process killed by signal {-p.returncode}\n{log[-4000:]}")
     if fail:
-        if fail not in log or "Failed to process input" not in log:
+        if p.returncode != 1 or fail not in log or "Failed to process input" not in log:
             raise AssertionError(f"Expected controlled failure: {fail}\n{log[-4000:]}")
     elif p.returncode or "Failed to process input" in log:
         raise AssertionError(f"Unexpected CLI failure\n{log[-4000:]}")
