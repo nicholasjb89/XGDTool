@@ -148,7 +148,31 @@ path validation remain separate RC3/RC4 tasks.
 
 The output_stage CTest exercises exception unwinding, explicit close failure,
 retry, destination conflicts, small split parts and directory publication.
-The SVOD suite exercises late payload-read failures, stage cleanup, successful
+The SVOD suite exercises invalid payload extents, stage cleanup, successful
 retry, ZAR round-trip and stale staging directory exclusion. Manual GUI check:
 cancel an in-progress large XISO conversion, ensure no final output exists, then
 retry to completion and check that a third attempt skips the completed image.
+
+## RC2 — Filesystem integrity
+
+Both SVOD layouts require a consecutive case-insensitive Data0000..DataNNNN
+sequence in a single fragment directory; symlinked fragments are not followed.
+Enhanced GDF still requires its existing validated companion metadata. Legacy
+standard SVOD may omit the companion header; the fragment sequence alone
+cannot prove a missing final fragment if the remaining files are structurally
+valid.
+
+Directory listing and partial-scrub sector collection share the same checked
+traversal. Newly created images also validate the full directory tree before
+writing, including raw-sector conversion. The parser rejects repeated nodes or
+tables, invalid links, truncated headers/names, duplicate paths and out-of-range
+nonempty extents. Empty files need no payload sectors; both zero-sized and padded
+empty directory tables are retained. Reauthoring calculates output size from all
+allocated extents; sequential writers omit zero-length payload writes.
+
+Synthetic tests exercise both layouts, empty file hashes, empty directory paths,
+multi-sector tables, raw/partial/full scrub, extraction, fragment numbering and
+package mixing, and malformed directory links and names. RC1's corrupt-payload
+fixture now fails earlier during extent validation; the output_stage CTest still
+exercises interruption after an actual write. These checks are structural, not
+SVOD hash/signature verification or a complete untrusted-input security audit.

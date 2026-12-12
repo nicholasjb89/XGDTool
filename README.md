@@ -164,3 +164,8 @@ Existing output names still skip. If the program is forcibly terminated,
 inspect any leftover staging directory before manually removing it. Split-file
 publication is not atomic across the whole set, and existing images are not
 integrity-checked automatically.
+
+Filesystem validation preserves zero-byte files and empty directories, checks
+SVOD fragment numbering for both layouts, and rejects malformed directory
+structures before creating new images. Partial-scrub sector selection uses the
+same validated directory entries as listing and reauthoring.

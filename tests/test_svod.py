@@ -23,7 +23,7 @@ def payload(n, salt):
     return bytes((i*37+salt) % 251 for i in range(n))
 
 
-def fixture(base, enhanced, two_parts=True, media_id=1, title_id=0x12345678, disc=1, discs=1):
+def fixture(base, enhanced, two_parts=True, media_id=1, title_id=0x12345678, disc=1, discs=1, empty_entries=False):
     base.mkdir()
     partdir = base / "package.data"
     partdir.mkdir()
@@ -45,6 +45,8 @@ def fixture(base, enhanced, two_parts=True, media_id=1, title_id=0x12345678, dis
     expected = {"default.xex": exe, "assets/cross_hash.bin": payload(5001, 7),
                 "assets/cross_part.bin": payload(7001, 19),
                 "assetsLib.dll": payload(91, 23)}
+    if empty_entries:
+        expected.update({"zero.bin": b"", "assets/empty.bin": b""})
     part_cross = 82823 if two_parts else 600
     def entry(name, sector, data_size, attrs=0x20, left=0, right=0):
         name = name.encode("ascii")
@@ -71,16 +73,31 @@ def fixture(base, enhanced, two_parts=True, media_id=1, title_id=0x12345678, dis
         root[:len(first)] = first
         # Root-level file shares the directory's name prefix.
         # It must remain a sibling, not be moved into assets/.
-        child = entry("assets", 41, S, 0x10, right=32)
+        child = entry("assets", 41, 2*S if empty_entries else S, 0x10, right=32)
         root[64:64+len(child)] = child
-        sibling = entry("assetsLib.dll", 61, len(expected["assetsLib.dll"]))
+        sibling = entry("assetsLib.dll", 61, len(expected["assetsLib.dll"]),
+                        right=48 if empty_entries else 0)
         root[128:128+len(sibling)] = sibling
+        if empty_entries:
+            for offset, item in [
+                (192, entry("zero.bin", 0, 0, right=64)),
+                (256, entry("empty-dir", 0, 0, 0x10, right=80)),
+                (320, entry("padded-empty-dir", 43, S, 0x10)),
+            ]:
+                root[offset:offset+len(item)] = item
+            put(43, b"\xff" * S)
         put(40, root)
-        table = bytearray(S)
+        table = bytearray(2*S if empty_entries else S)
         a = entry("cross_hash.bin", 407, len(expected["assets/cross_hash.bin"]), right=16)
-        b = entry("cross_part.bin", part_cross, len(expected["assets/cross_part.bin"]))
+        b = entry("cross_part.bin", part_cross, len(expected["assets/cross_part.bin"]),
+                  right=512 if empty_entries else 0)
         table[:len(a)] = a
         table[64:64+len(b)] = b
+        if empty_entries:
+            c = entry("empty.bin", 0, 0, right=528)
+            d = entry("nested-empty", 0, 0, 0x10)
+            table[S:S+len(c)] = c
+            table[S+64:S+64+len(d)] = d
         put(41, table)
         put(60, exe)
         put(61, expected["assetsLib.dll"])
@@ -319,8 +336,9 @@ def main():
         print("PASS: recursive batch discovery separates dashboard packages; mixed create/skip summary", flush=True)
 
         # Corrupt a payload sector (not the executable or directory header).
-        # This fails after the writer opens its staging file. A retry after
-        # restoring the same source must actually convert, not skip.
+        # RC2 rejects the bad extent before writing. A retry after restoring
+        # the same source must actually convert, not skip. The RC1 CTest
+        # separately exercises exception unwinding after writing begins.
         interrupted = root / "interrupted"
         expected_interrupted = fixture(interrupted, True, False)
         fragment = interrupted / "package.data" / "Data0000"
@@ -334,7 +352,7 @@ def main():
         retry_out.mkdir()
         for fmt in ("--xiso", "--extract", "--zar"):
             log = run(binary, fmt, "--offline", interrupted, retry_out, env=env,
-                      fail="GoD byte range out of bounds")
+                      fail="Filesystem extent out of bounds")
             assert "Converted: 0" in log and "Failed: 1" in log, log
             assert not list(retry_out.iterdir()), list(retry_out.iterdir())
         with fragment.open("r+b") as fp:
@@ -376,13 +394,108 @@ def main():
         assert (abandoned / "incomplete.iso").read_bytes() == b"unfinished"
         print("PASS: failed output cleanup, retry, ZAR round trip and stale stage exclusion", flush=True)
 
+        # Empty files, both encodings of empty directories, and a child
+        # directory table whose linked nodes cross a sector boundary.
+        expected_dirs = {"assets", "empty-dir", "padded-empty-dir", "assets/nested-empty"}
+        for enhanced in (False, True):
+            label = "enhanced" if enhanced else "standard"
+            src = root / ("empty-" + label)
+            expected_empty = fixture(src, enhanced, False, empty_entries=True)
+            assert manifest(src) == (expected_empty, expected_dirs)
+            listing = run(binary, "--list", "--offline", src, env=env)
+            assert "zero.bin (0 bytes)" in listing and "empty.bin (0 bytes)" in listing, listing
+            modes = [("full", ["--xiso", "--full-scrub"])]
+            if not enhanced:
+                modes.extend([("partial", ["--xiso", "--partial-scrub"]),
+                              ("raw", ["--xiso"])])
+            for mode, flags in modes:
+                dest = root / ("empty-" + label + "-" + mode)
+                dest.mkdir()
+                run(binary, *flags, "--offline", src, dest, env=env)
+                assert manifest(dest / "Batch Game.iso") == (expected_empty, expected_dirs)
+            dest = root / ("empty-" + label + "-extract")
+            dest.mkdir()
+            run(binary, "--extract", "--offline", src, dest, env=env)
+            extracted = dest / "Batch Game"
+            files = {p.relative_to(extracted).as_posix(): (p.stat().st_size,
+                        hashlib.sha256(p.read_bytes()).hexdigest())
+                     for p in extracted.rglob("*") if p.is_file()}
+            dirs = {p.relative_to(extracted).as_posix()
+                    for p in extracted.rglob("*") if p.is_dir()}
+            assert (files, dirs) == (expected_empty, expected_dirs)
+        print("PASS: empty files, empty directories, multi-sector table and scrub modes", flush=True)
+
+        # Both layouts require Data0000..DataNNNN in a single directory.
+        for enhanced in (False, True):
+            label = "enhanced" if enhanced else "standard"
+            for defect in ("gap", "mixed", "missing-first"):
+                src = root / (label + "-" + defect)
+                fixture(src, enhanced)
+                package = src / "package.data"
+                if defect == "gap":
+                    (package / "Data0001").rename(package / "Data0002")
+                elif defect == "mixed":
+                    (package / "other").mkdir()
+                    (package / "Data0001").rename(package / "other" / "Data0001")
+                else:
+                    (package / "Data0000").unlink()
+                run(binary, "--list", "--offline", src, env=env,
+                    fail="Missing, unexpected or mixed SVOD data fragment")
+        # Case differences must not change the fragment order.
+        src = root / "mixed-case-fragments"
+        expected_case = fixture(src, False)
+        (src / "package.data" / "Data0000").rename(src / "package.data" / "data0000")
+        dest = root / "mixed-case-output"
+        dest.mkdir()
+        run(binary, "--xiso", "--full-scrub", "--offline", src, dest, env=env)
+        assert manifest(dest / "Batch Game.iso") == (expected_case, {"assets"})
+        print("PASS: standard/enhanced fragment sequence and package containment", flush=True)
+
+        # Corruption below the executable search path must be rejected by
+        # the full directory traversal, including raw and partial-scrub modes.
+        for enhanced in (False, True):
+            label = "enhanced" if enhanced else "standard"
+            shift = 998 if enhanced else 0
+            for defect, offset, data, error in [
+                ("cycle", 64+2, struct.pack("<H", 16), "Cyclic or repeated directory node"),
+                ("link", 2, struct.pack("<H", 512), "Directory link out of bounds"),
+                ("short-header", 2, struct.pack("<H", 511), "Directory link out of bounds"),
+                ("name", 64+13, b"\xff", "Directory entry name out of bounds"),
+                ("directory-cycle", 64+4, struct.pack("<II", 40+shift, S),
+                 "Cyclic or repeated directory table"),
+            ]:
+                src = root / (label + "-malformed-" + defect)
+                fixture(src, enhanced, False)
+                part = src / "package.data" / "Data0000"
+                # The cycle/link cases mutate the assets table. The last
+                # case turns the assets root entry into a link to its parent.
+                sector = 40 if defect == "directory-cycle" else 41
+                # Force the name case to reach a valid header close to EOF.
+                if defect == "name":
+                    with part.open("r+b") as fp:
+                        fp.seek(8192 + 41*S + 2)
+                        fp.write(struct.pack("<H", 500))
+                        fp.seek(8192 + 41*S + 2000)
+                        fp.write(struct.pack("<HHIIBB", 0, 0, 60+shift, 1, 0x20, 255))
+                else:
+                    with part.open("r+b") as fp:
+                        fp.seek(8192 + sector*S + offset)
+                        fp.write(data)
+                dest = root / (label + "-rejected-" + defect)
+                dest.mkdir()
+                run(binary, "--list", "--offline", src, env=env, fail=error)
+                for flags in (["--xiso"], ["--xiso", "--full-scrub"], ["--xiso", "--partial-scrub"]):
+                    run(binary, *flags, "--offline", src, dest, env=env, fail=error)
+                    assert not list(dest.iterdir()), list(dest.iterdir())
+        print("PASS: directory cycles, links, truncated headers and names rejected across traversal modes", flush=True)
+
         source = root / "bad"
         fixture(source, True, False)
         part = source / "package.data" / "Data0000"
         with part.open("r+b") as f:
             f.seek(0x2000+20)
             f.write(struct.pack("<I", 0xFFFFFFFF))
-        run(binary, "--list", "--offline", source, fail="GoD byte range out of bounds")
+        run(binary, "--list", "--offline", source, fail="Filesystem extent out of bounds")
         print("PASS: invalid root sector rejected")
         fixture(root / "missing", True, False)
         (root / "missing" / "package").unlink()

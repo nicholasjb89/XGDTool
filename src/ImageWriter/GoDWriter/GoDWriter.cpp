@@ -183,7 +183,8 @@ std::vector<std::filesystem::path> GoDWriter::write_data_files_from_avl(AvlTree&
     if (current_out_sector < total_out_sectors) 
     {
         uint32_t pad_sectors = total_out_sectors - current_out_sector;
-        write_padding_sectors(out_files, current_out_sector, pad_sectors, 0x00);
+        // The final allocation may be an empty directory table.
+        write_padding_sectors(out_files, current_out_sector, pad_sectors, Xiso::PAD_BYTE);
     }
 
     for (auto& file : out_files) 

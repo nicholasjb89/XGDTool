@@ -219,7 +219,8 @@ void CCIWriter::convert_to_cci_from_avl(AvlTree& avl_tree)
 
     if (pad_sectors > 0) 
     {
-        write_padding_sectors(out_file, index_infos, pad_sectors, 0x00);
+        // The final allocation may be an empty directory table.
+        write_padding_sectors(out_file, index_infos, pad_sectors, Xiso::PAD_BYTE);
     }
 
     finalize_out_file(out_file, index_infos);

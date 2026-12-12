@@ -235,7 +235,8 @@ void CSOWriter::convert_to_cso_from_avl(AvlTree& avl_tree)
     if (block_index.size() < out_iso_sectors) 
     {
         uint32_t pad_sectors = out_iso_sectors - static_cast<uint32_t>(block_index.size());
-        write_padding_sectors(out_file, block_index, pad_sectors, 0x00);
+        // The final allocation may be an empty directory table.
+        write_padding_sectors(out_file, block_index, pad_sectors, Xiso::PAD_BYTE);
     }
 
     finalize_out_files(out_file, block_index);
