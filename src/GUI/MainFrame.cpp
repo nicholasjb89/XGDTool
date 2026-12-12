@@ -912,7 +912,7 @@ void MainFrame::update_button_states()
     
     add_files_->Enable(!processing);
     add_directory_->Enable(!processing);
-    remove_selected_->Enable(!processing && file_list_->GetSelectedItemCount() > 0);
+    remove_selected_->Enable(!processing && file_list_->GetSelectedItemsCount() > 0);
     clear_queue_->Enable(!processing && !queue_.empty());
     export_game_list_->Enable(!processing && checked_count != 0);
     check_all_->Enable(!processing && checked_count < queue_.size());
