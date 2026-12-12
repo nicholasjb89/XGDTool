@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <vector>
 #include <memory>
+#include <atomic>
 #include "InputHelper/ProcessingControl.h"
 
 #include "ImageReader/ImageReader.h"

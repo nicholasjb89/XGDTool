@@ -348,6 +348,7 @@ void CCIWriter::thread_worker()
     for a CCI header using check_and_manage_write and finalize_out_file */
 void CCIWriter::compress_and_write_sectors_managed(std::ofstream& out_file, std::vector<CCI::IndexInfo>& index_infos, const uint32_t num_sectors, const char* in_buffer)
 {
+    check_status_flags();
     std::vector<std::future<CompressedTaskResult>> futures;
     std::vector<std::vector<char>> compress_buffers(num_sectors, std::vector<char>(LZ4_compressBound(Xiso::SECTOR_SIZE)));
 
@@ -384,8 +385,10 @@ void CCIWriter::compress_and_write_sectors_managed(std::ofstream& out_file, std:
         return a.sector_idx < b.sector_idx;
     });
 
+    // All futures are complete; it is safe to unwind the local buffers.
     for (const auto& result : ordered_results)
     {
+        check_status_flags();
         check_and_manage_write(out_file, index_infos);
 
         if (result.compressed)

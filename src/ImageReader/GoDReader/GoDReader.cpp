@@ -1,3 +1,4 @@
+#include "InputHelper/ProcessingControl.h"
 #include <cstring>
 #include <algorithm>
 #include <numeric>
@@ -121,6 +122,7 @@ void GoDReader::populate_data_files(const std::filesystem::path& in_directory, i
     }
     for (const auto& entry : std::filesystem::directory_iterator(in_directory)) 
     {
+        ProcessingControl::check_current();
         if (entry.is_symlink())
             continue; // Never mix a package with externally linked fragments.
         if (entry.is_regular_file())

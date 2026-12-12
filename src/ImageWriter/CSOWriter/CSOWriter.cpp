@@ -358,6 +358,7 @@ void CSOWriter::thread_worker(size_t thread_idx)
 
 void CSOWriter::compress_and_write_sectors_managed(std::ofstream& out_file, std::vector<uint32_t>& block_index, const uint32_t num_sectors, const char* in_buffer)
 {
+    check_status_flags();
     std::vector<std::future<CompressedTaskResult>> futures;
     std::vector<std::vector<char>> compress_buffers(num_sectors, std::vector<char>(lz4f_max_size_));
 
@@ -394,8 +395,10 @@ void CSOWriter::compress_and_write_sectors_managed(std::ofstream& out_file, std:
         return a.sector_idx < b.sector_idx;
     });
 
+    // All futures are complete; it is safe to unwind the local buffers.
     for (const auto& result : ordered_results)
     {
+        check_status_flags();
         write_sector(out_file, block_index, result);
     }
 }

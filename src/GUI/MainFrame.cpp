@@ -257,10 +257,11 @@ void MainFrame::on_thread_completed(wxThreadEvent& event)
         processing_thread_->join();
     processing_thread_.reset();
 
-    const bool cancelled = input_helper_->cancellation_requested();
+    const bool cancellation_requested = input_helper_->cancellation_requested();
     const auto counts = input_helper_->summary();
     const auto remaining = input_helper_->input_infos().size() -
         counts.converted - counts.skipped - counts.failed - counts.cancelled;
+    const bool cancelled = cancellation_requested && (remaining || counts.cancelled);
     const auto error = event.GetPayload<std::string>();
     input_helper_.reset();
 

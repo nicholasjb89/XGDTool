@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "Formats/Xiso.h"
+#include "InputHelper/ProcessingControl.h"
 
 #define EMPTY_SUBDIRECTORY (reinterpret_cast<AvlTree::Node*>(1))
 
@@ -115,6 +116,7 @@ void AvlTree::traverse(Node* root, TraversalMethod method, const TraversalCallba
     {
         return;
     }
+    ProcessingControl::check_current();
     switch (method) 
     {
         case TraversalMethod::PREFIX:

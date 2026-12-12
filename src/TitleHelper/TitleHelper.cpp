@@ -368,6 +368,10 @@ const std::vector<char>& TitleHelper::title_icon()
         {
             unity_get_title_icon(title_id_, title_icon_data_);
         }
+        catch (const ProcessingCancelled&)
+        {
+            throw;
+        }
         catch (const std::exception& error)
         {
             XGDLog(Debug) << "Optional title icon unavailable: " << error.what() << "\n";
