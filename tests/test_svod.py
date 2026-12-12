@@ -274,6 +274,23 @@ def main():
         print("PASS: offline presets, local-first network suppression, HTTPS outage fallback", flush=True)
         print("PASS: database CLI status, argument validation and failed-update preservation", flush=True)
 
+        # Two dashboard packages in one content folder must be separate
+        # inputs, even when the selected parent is several levels above.
+        batch = root / "dashboard-batch"
+        title = batch / "Content" / "0000000000000000" / "12345678" / "00004000"
+        title.mkdir(parents=True)
+        expected_one = fixture(title / "one", True, False, disc=1, discs=2)
+        expected_two = fixture(title / "two", True, False, disc=2, discs=2)
+        db.parent.mkdir(parents=True, exist_ok=True)
+        db.write_text(json.dumps([{"id": "12345678", "title": "Batch Game"}]), encoding="utf-8")
+        batch_out = root / "batch-output"
+        batch_out.mkdir()
+        log = run(binary, "--xiso", "--offline", batch, batch_out, env=env)
+        assert log.count("Successfully created:") == 2, log
+        assert manifest(batch_out / "Batch Game (Disc 1).iso") == (expected_one, {"assets"})
+        assert manifest(batch_out / "Batch Game (Disc 2).iso") == (expected_two, {"assets"})
+        print("PASS: recursive batch discovery separates dashboard packages", flush=True)
+
         source = root / "bad"
         fixture(source, True, False)
         part = source / "package.data" / "Data0000"

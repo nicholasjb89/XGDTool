@@ -37,49 +37,20 @@ InputHelper::InputHelper(std::vector<std::filesystem::path> in_paths, std::files
     output_directory_ = std::filesystem::absolute(output_directory_);
 }
 
-void InputHelper::add_input(const std::filesystem::path& in_path) 
+InputHelper::InputHelper(std::vector<InputInfo> inputs, std::filesystem::path out_directory, OutputSettings output_settings)
+    : input_infos_(std::move(inputs)),
+      output_settings_((output_settings.auto_format != AutoFormat::NONE) ?
+          get_auto_output_settings(output_settings.auto_format) : output_settings),
+      output_directory_(std::filesystem::absolute(out_directory))
 {
-    if (in_path.empty() || !std::filesystem::exists(in_path)) 
-    {
-        return;
-    }
+    output_settings_.offline_mode = output_settings.offline_mode;
+}
 
-    FileType in_file_type = get_filetype(in_path);
-
-    if (in_file_type == FileType::UNKNOWN) 
-    {
-        if (!is_batch_dir(in_path)) 
-        {
-            return;
-        }
-
-        for (const auto& entry : std::filesystem::directory_iterator(in_path)) 
-        {
-            if ((in_file_type = get_filetype(entry.path())) != FileType::UNKNOWN) 
-            {
-                if (entry.is_regular_file() && !is_part_2_file(entry.path()))
-                {
-                    input_infos_.push_back({ in_file_type, find_split_filepaths(entry.path()) });
-                }
-                else if (entry.is_directory())
-                {
-                    input_infos_.push_back({ in_file_type, { entry.path() } });
-                }
-            }
-        }
-    }
-    else 
-    {
-        if (std::filesystem::is_regular_file(in_path)) 
-        {
-            input_infos_.push_back({ in_file_type, find_split_filepaths(in_path) });
-        } 
-        else if (std::filesystem::is_directory(in_path))
-        {
-            input_infos_.push_back({ in_file_type, { in_path } });
-        }
-    }
-
+void InputHelper::add_input(const std::filesystem::path& in_path)
+{
+    auto discovered = discover_inputs(in_path);
+    for (auto& input : discovered)
+        input_infos_.push_back(std::move(input));
     remove_duplicate_infos(input_infos_);
 }
 
@@ -100,6 +71,9 @@ InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
     {
         XGDLog() << "Processing: " << input_info.paths.front().string() + ((input_info.paths.size() > 1) ? (" and " + input_info.paths.back().string()) : "") << "\n";
         
+        if (!input_info.discovery_error.empty())
+            throw XGDException(ErrCode::ISO_INVALID, HERE(), input_info.discovery_error);
+
         std::vector<std::filesystem::path> out_paths;
 
         switch (output_settings_.file_type) 

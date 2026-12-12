@@ -1,126 +1,128 @@
 #include <algorithm>
 #include <system_error>
+#include <functional>
 
 #include "Utils/StringUtils.h"
 #include "InputHelper/InputHelper.h"
 
-bool InputHelper::has_extension(const std::filesystem::path& path, const std::string& extension) 
+namespace {
+std::string lower_filename(const std::filesystem::path& path)
 {
-    if (path.filename().string().size() > extension.size()) 
+    const auto raw = path.filename().u8string();
+    std::string name(reinterpret_cast<const char*>(raw.data()), raw.size());
+    for (char& c : name)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    return name;
+}
+}
+
+bool InputHelper::has_extension(const std::filesystem::path& path, const std::string& extension)
+{
+    return lower_filename(path.extension()) == extension;
+}
+
+bool InputHelper::is_extracted_dir(const std::filesystem::path& path)
+{
+    for (const auto& entry : std::filesystem::directory_iterator(path))
     {
-        return StringUtils::case_insensitive_search(path.filename().string(), extension);
+        const auto name = lower_filename(entry.path());
+        if ((name == "default.xex" || name == "default.xbe") && entry.is_regular_file())
+            return true;
     }
     return false;
 }
 
-bool InputHelper::is_extracted_dir(const std::filesystem::path& path) 
+FileType InputHelper::get_filetype(const std::filesystem::path& path)
 {
-    bool exe_found = false; 
-    
-    for (const auto& entry : std::filesystem::directory_iterator(path)) 
-    {
-        if (entry.is_regular_file()) 
-        {
-            if (has_extension(entry.path(), ".xbe")) 
-            {
-                exe_found = true;
-            }
-            else if (has_extension(entry.path(), ".xex")) 
-            {
-                exe_found = true;
-            }
-            else if (has_extension(entry.path(), ".iso") ||
-                     has_extension(entry.path(), ".cso") ||
-                     has_extension(entry.path(), ".cci"))
-            {
-                return false;
-            }
-        }
-    }
-    return exe_found;
-}
-
-bool InputHelper::is_god_dir_helper(const std::filesystem::path& path, int current_depth, int max_depth) 
-{
-    if (current_depth > max_depth) 
-    {
-        return false;
-    }
-
-    for (const auto& entry : std::filesystem::directory_iterator(path)) 
-    {
-        if (entry.is_regular_file() && entry.path().filename().string().rfind("Data", 0) == 0) 
-        {
-            if (entry.path().parent_path().extension() == ".data") 
-            {
-                return true;
-            }
-        } 
-        else if (entry.is_directory()) 
-        {
-            if (is_god_dir_helper(entry.path(), current_depth + 1, max_depth)) 
-            {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-bool InputHelper::is_god_dir(const std::filesystem::path& path) 
-{
-    return is_god_dir_helper(path, 0, 2);
-}
-
-FileType InputHelper::get_filetype(const std::filesystem::path& path) 
-{
-    if (std::filesystem::is_directory(path)) 
-    {
-        if (is_extracted_dir(path)) 
-        {
-            return FileType::DIR;
-        } 
-        else if (is_god_dir(path)) 
-        {
-            return FileType::GoD;
-        }
-    }
-    else if (std::filesystem::is_regular_file(path))
-    {
-        if (has_extension(path, ".iso")) 
-        {
-            return FileType::ISO;
-        } 
-        else if (has_extension(path, ".zar")) 
-        {
-            return FileType::ZAR;
-        } 
-        else if (has_extension(path, ".cso")) 
-        {
-            return FileType::CSO;
-        } 
-        else if (has_extension(path, ".cci")) 
-        {
-            return FileType::CCI;
-        } 
-        else if (has_extension(path, ".xbe")) 
-        {
-            return FileType::XBE;
-        }
-    }
+    if (has_extension(path, ".iso")) return FileType::ISO;
+    if (has_extension(path, ".zar")) return FileType::ZAR;
+    if (has_extension(path, ".cso")) return FileType::CSO;
+    if (has_extension(path, ".cci")) return FileType::CCI;
+    if (has_extension(path, ".xbe")) return FileType::XBE;
     return FileType::UNKNOWN;
 }
 
-bool InputHelper::is_batch_dir(const std::filesystem::path& path) 
+std::vector<InputHelper::InputInfo> InputHelper::discover_inputs(const std::filesystem::path& root)
 {
-    for (const auto& entry : std::filesystem::directory_iterator(path)) 
-    {
-        if (get_filetype(entry.path()) != FileType::UNKNOWN) 
+    namespace fs = std::filesystem;
+    std::vector<InputInfo> found;
+    if (root.empty())
+        return found;
+
+    auto add = [&](FileType type, std::vector<fs::path> paths, std::string error = {}) {
+        // Canonicalize selected aliases and split sets, without requiring
+        // a missing or unreadable input to become readable.
+        for (auto& path : paths)
         {
-            return true;
+            std::error_code ec;
+            auto resolved = fs::weakly_canonical(path, ec);
+            if (!ec)
+                path = std::move(resolved);
         }
-    }
-    return false;
+        for (const auto& input : found)
+            if (input.paths == paths)
+                return;
+        found.push_back({type, std::move(paths), std::move(error)});
+    };
+
+    std::function<void(const fs::path&, unsigned, bool)> scan;
+    scan = [&](const fs::path& path, unsigned depth, bool explicit_selection) {
+        try
+        {
+            if (!explicit_selection && fs::is_symlink(fs::symlink_status(path)))
+                return; // Do not follow recursive directory aliases or loops.
+            if (fs::is_directory(path))
+            {
+                // A .data directory is one package, never its containing
+                // title/content directory (which may have multiple discs).
+                if (has_extension(path, ".data"))
+                {
+                    add(FileType::GoD, {path});
+                    return;
+                }
+                if (is_extracted_dir(path))
+                {
+                    add(FileType::DIR, {path});
+                    return;
+                }
+                if (depth >= 10)
+                    return;
+
+                std::vector<fs::path> children;
+                for (const auto& entry : fs::directory_iterator(path))
+                    children.push_back(entry.path());
+                std::sort(children.begin(), children.end());
+                for (const auto& child : children)
+                    scan(child, depth + 1, false);
+                return;
+            }
+            if (fs::is_regular_file(path))
+            {
+                const auto type = get_filetype(path);
+                if (type != FileType::UNKNOWN)
+                {
+                    // Nested loose XBE files are not disc images; a root
+                    // default.xbe is already represented by its directory.
+                    if (type == FileType::XBE && !explicit_selection)
+                        return;
+                    add(type, find_split_filepaths(path));
+                    return;
+                }
+            }
+            if (explicit_selection)
+                add(FileType::UNKNOWN, {path}, "Unsupported or missing input");
+        }
+        catch (const std::exception& e)
+        {
+            add(FileType::UNKNOWN, {path}, e.what());
+        }
+    };
+
+    scan(root, 0, true);
+    if (found.empty())
+        add(FileType::UNKNOWN, {root}, "No supported game inputs found");
+    return found;
 }
 
 std::vector<std::filesystem::path> InputHelper::find_split_filepaths(const std::filesystem::path& in_filepath) 
@@ -162,17 +164,6 @@ std::vector<std::filesystem::path> InputHelper::find_split_filepaths(const std::
         }
     }
     return { in_filepath };
-}
-
-bool InputHelper::is_part_2_file(const std::filesystem::path& path) 
-{
-    std::string stem_str = path.stem().string();
-
-    if (stem_str.size() > 2 && stem_str.substr(stem_str.size() - 2) == ".2") 
-    {
-        return true;
-    }
-    return false;
 }
 
 namespace {
@@ -321,24 +312,13 @@ OutputSettings InputHelper::get_auto_output_settings(const AutoFormat auto_forma
 
 void InputHelper::remove_duplicate_infos(std::vector<InputInfo>& input_infos)
 {
-    std::sort(input_infos.begin(), input_infos.end(), [](const InputInfo& a, const InputInfo& b) 
+    std::vector<InputInfo> unique;
+    for (auto& item : input_infos)
     {
-        return a.paths.front() < b.paths.front();
-    });
-
-    if (input_infos.empty())
-        return;
-    auto it = input_infos.begin();
-
-    while (it != input_infos.end() - 1) 
-    {
-        if (it->paths.front() == (it + 1)->paths.front()) 
-        {
-            it = input_infos.erase(it);
-        } 
-        else 
-        {
-            ++it;
-        }
+        if (std::none_of(unique.begin(), unique.end(), [&](const InputInfo& other) {
+                return other.paths == item.paths;
+            }))
+            unique.push_back(std::move(item));
     }
+    input_infos.swap(unique);
 }
