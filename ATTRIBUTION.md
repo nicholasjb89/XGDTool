@@ -21,3 +21,14 @@ Parts of XGDTool are based on the following projects:
 - **Repository**: [ZArchive](https://github.com/Exzap/ZArchive)
 - **Copyright (c)**: 2022 Exzap
 - **License**: [MIT](https://github.com/Exzap/ZArchive?tab=MIT-0-1-ov-file)
+
+### Xbox 360 title metadata
+- **Source**: [xenia-manager/x360db](https://github.com/xenia-manager/x360db), fetched by explicit user request; not bundled by this fork.
+- **Optional online service**: [XboxUnity](https://xboxunity.net/), used only when online metadata is enabled.
+
+The original XGDTool license and attribution are retained. Before binary
+redistribution, review the inherited extract-xiso code provenance and license
+compatibility, the source/build provenance of the bundled Repackinator
+`attach.xbe` and list, and all linked third-party licenses. The links above
+are attribution, not a completed license audit or authorization to redistribute
+third-party data or binaries. See RELEASE.md.

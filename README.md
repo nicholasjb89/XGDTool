@@ -1,12 +1,11 @@
 # XGDTool
-<img src="https://github.com/wiredopposite/XGDTool/blob/master/resources/Screenshot.png" alt="App" width="700"/>
 
-XGDTool is an OG Xbox and Xbox 360 disc utility, capable of converting discs to and from any mainstream format. It's available as a GUI or CLI app.
+XGDTool is an OG Xbox and Xbox 360 disc utility for converting and extracting supported game image formats. This fork of [wiredopposite/XGDTool](https://github.com/wiredopposite/XGDTool) focuses on reliable conversion of Xbox 360 dashboard-installed SVOD backups into single-file XISOs, offline title naming, and batch verification. Both GUI and CLI builds are available.
 
-This program is still in initial testing. If you experience an issue, please report it in the Issues tab and help make this program better!
+See [CHANGELOG.md](CHANGELOG.md) for fork changes and [RELEASE.md](RELEASE.md) for validation status, build checks and release gates. Use your own legitimately obtained game backups. Keep the originals until verification succeeds.
 
 ## Features
-- Supports convertion between following formats:
+- Supports conversion between following formats:
     - ISO / XISO
     - Extracted files (Xex / Xbe / HDD Ready)
     - GoD / Games on Demand
@@ -81,7 +80,7 @@ lookups and database updates, but retains local naming. The file list shows
 actual output filenames or conversion errors; double-click a row for details.
 Add Files and Add Directory append to the queue; game titles are previewed from
 local metadata before conversion. Remove Selected and Clear All only change the
-queue. Process All converts its entries sequentially. Existing primary output
+queue. Process Checked converts checked entries sequentially. Existing primary output
 paths and numbered split images are skipped, not overwritten or given alternate
 names. Both CLI and GUI report converted, skipped and failed counts. Skipping
 is based on destination existence, not an integrity check; different releases
@@ -101,60 +100,67 @@ These arguments can be stacked, though not all output formats will use them, in 
 - ```--quiet```          Disable all logging except for warnings and errors.
 
 ## Build
-By default this compiles as a GUI, configure Cmake with ```-DENABLE_GUI=OFF``` to compile for CLI. To compile for x86 there would need to be several changes made to the CmakeLists.txt and cmake/seutp_vcpkg.cmake files to accound for that.
 
-### Windows
-If you have Cmake and MSVC installed, things should be fairly simple. The project has been setup for Windows so that it will automatically download and build all dependancies with vcpkg inside the project directory by configuring with Cmake. This can take a while depending on your internet speeds and PC specs but only has to happen once.
+Requires a 64-bit C++20 compiler, CMake 3.15 or later, Git and the pinned
+submodules. Python 3 is required for independent verification and regression
+tests. First-time dependency setup requires network access.
 
-Clone this repo and make a build directory
-
-```
-git clone --recursive https://github.com/wiredopposite/XGDTool.git
+```sh
+git clone --recursive https://github.com/nicholasjb89/XGDTool.git
 cd XGDTool
-mkdir build
-cd build
+git checkout fix/god-reader-safety
+git submodule update --init --recursive
 ```
 
-Configure as GUI: 
-```
-cmake -S .. -B . -G "Visual Studio 17 2022" -A x64
-``` 
-or as CLI: 
-```
-cmake -S .. -B . -DENABLE_GUI=OFF -G "Visual Studio 17 2022" -A x64
-```
+### Linux (Mint / Ubuntu / Debian)
 
-Build
-```
-cmake --build . --config Release
-```
+Install CLI build dependencies:
 
-### Linux
-This app has not yet been tested extensively for Linux, Linux also has some quirks with wxWidgets so the GUI doesn't look exactly as it should. It's been tested with Clang, in addition to Clang, Make, and Cmake, you'll need to install some other dependancies:
-```
+```sh
 sudo apt update
-sudo apt-get install pkg-config liblz4-dev libzstd-dev libssl-dev libcurl4-openssl-dev libwxgtk3.0-gtk3-dev
-```
-Clone this repo and make a build directory
-```
-git clone --recursive https://github.com/wiredopposite/XGDTool.git
-cd XGDTool
-mkdir build
-cd build
-```
-Configure as GUI: 
-```
-cmake ..
-``` 
-or as CLI: 
-```
-cmake -DENABLE_GUI=OFF ..
+sudo apt install build-essential cmake git pkg-config python3 liblz4-dev libzstd-dev libssl-dev libcurl4-openssl-dev
 ```
 
-Build
+For GUI builds, additionally install the wxWidgets development package
+available for your distribution (e.g. `libwxgtk3.0-gtk3-dev` on older Mint
+or `libwxgtk3.2-dev` on newer distributions).
+
+```sh
+cmake -S . -B build-cli -DENABLE_GUI=OFF -DCMAKE_BUILD_TYPE=Release -DXGDTOOL_BUILD_TESTS=ON
+cmake --build build-cli -j"$(nproc)"
+ctest --test-dir build-cli --output-on-failure
+python3 tests/test_svod.py ./build-cli/XGDTool
+
+cmake -S . -B build-gui -DENABLE_GUI=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-gui -j"$(nproc)"
+./build-gui/XGDTool
 ```
-make
+
+Linux configuration downloads pinned nlohmann/json and (for CLI) CLI11
+single headers if absent. A failed download stops configuration. The CLI
+does not require wxWidgets. Existing build directories are disposable;
+use a new build directory when changing toolchains or build modes.
+
+### Windows (x64)
+
+Install Visual Studio 2022 with Desktop development with C++, CMake, Git
+and Python 3. From a developer PowerShell, configure separate build trees.
+Configuration bootstraps the pinned vcpkg submodule and installs the needed
+x64-windows-static dependencies; no global Visual Studio integration is needed.
+
+```powershell
+cmake -S . -B build-cli -G "Visual Studio 17 2022" -A x64 -DENABLE_GUI=OFF -DXGDTOOL_BUILD_TESTS=ON
+cmake --build build-cli --config Release --parallel
+ctest --test-dir build-cli -C Release --output-on-failure
+py -3 tests/test_svod.py build-cli/Release/XGDTool.exe
+
+cmake -S . -B build-gui -G "Visual Studio 17 2022" -A x64 -DENABLE_GUI=ON
+cmake --build build-gui --config Release --parallel
+.\build-gui\Release\XGDTool.exe
 ```
+
+The Windows build instructions are a release-validation target, not a claim
+that this fork has already passed Windows testing. See [RELEASE.md](RELEASE.md).
 
 ### Conversion output safety
 
@@ -186,7 +192,7 @@ continue processing later entries after an individual failure.
 
 In the GUI, add the original Xbox 360 backup directory, select the directory
 containing the converted XISOs, choose XISO (with splitting disabled), and
-run Process All. Existing outputs are skipped without rewriting them. Click
+run Process Checked. Existing outputs are skipped without rewriting them. Click
 **Export Game List** and save `game_list.csv`. The CSV records game titles,
 Title IDs, Media IDs, disc information, absolute source paths, actual output
 paths, and queue results. Each SVOD package has its own row; the source path

@@ -108,7 +108,7 @@ Add Files and Add Directory append independently; selecting a parent scans up to
 ten directory levels without following nested symlinks. Each SVOD .data package
 is its own input. Split-image sets and canonical-path duplicates are queued once.
 Remove Selected (supports multiple rows) and Clear All affect the queue only,
-never source files. Process All uses the exact visible queue, in its insertion
+never source files. Process Checked uses the exact visible queue, in its insertion
 order, with one output directory and the selected settings.
 
 Previews read executable metadata with no network requests: the local database
@@ -121,7 +121,7 @@ After an explicit database update the queue titles are refreshed.
 
 Manual GUI checks: append two independent game directories, add one again,
 add a parent containing multiple SVOD packages, remove one selected row, and
-verify Process All produces only the remaining outputs. Add a corrupt image
+verify Process Checked produces only the remaining outputs. Add a corrupt image
 and verify it is marked invalid and other games still convert. Cancel a picker
 and verify that the existing queue and results remain intact. Clear All must
 leave source and output files unchanged. The CLI synthetic suite also checks
@@ -179,7 +179,7 @@ SVOD hash/signature verification or a complete untrusted-input security audit.
 
 ## RC3 — GUI processing safety
 
-Each Process All creates one ProcessingControl session. GUI pause/resume/cancel
+Each Process Checked creates one ProcessingControl session. GUI pause/resume/cancel
 commands change only this synchronized state; readers, writers and extractors
 are owned exclusively by the coordinator worker. Cancel is sticky for the batch
 and wakes a paused worker. Checkpoints cover input preparation, directory/AVL
@@ -206,7 +206,7 @@ Manual GUI smoke checks (use a fresh output directory and large source):
 1. Pause during conversion, resume, and verify the resulting image.
 2. Pause and cancel without resuming; verify the active row says Cancelled,
    no final output or private stage remains, and later rows remain pending.
-3. Cancel immediately after Process All, including during preparation.
+3. Cancel immediately after Process Checked, including during preparation.
 4. Retry and verify completed images skip while unfinished games convert.
 5. Close the frame during running and paused conversions and confirm it exits
    after cleanup. Repeat during a database update (wait for completion).
@@ -240,7 +240,7 @@ output tests remain in the suite.
 
 In the GUI, add the original Xbox 360 backup directory, select the directory
 containing the converted XISOs, choose XISO (with splitting disabled), and
-run Process All. Existing outputs are skipped without rewriting them. Click
+run Process Checked. Existing outputs are skipped without rewriting them. Click
 **Export Game List** and save `game_list.csv`. The CSV records game titles,
 Title IDs, Media IDs, disc information, absolute source paths, actual output
 paths, and queue results. Each SVOD package has its own row; the source path
