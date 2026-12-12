@@ -102,6 +102,10 @@ void ImageExtractor::extract_file(const Xiso::DirectoryEntry& dir_entry)
     }
 
     out_file.close();
+
+    if (out_file.fail())
+
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
 void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entry) 
@@ -187,6 +191,10 @@ void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entr
     }
 
     out_file.close();
+
+    if (out_file.fail())
+
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
 void ImageExtractor::check_status_flags() 

@@ -63,6 +63,7 @@ void ZARExtractor::extract(const std::filesystem::path& out_dir_path)
         throw XGDException(ErrCode::FILE_OPEN, HERE(), "Failed to open ZArchive file");
     }
 
+    std::filesystem::create_directories(out_dir_path);
     calculate_total_recursive(z_reader.get(), "", false);
 
     XGDLog() << "Extracting files from ZAR archive" << XGDLog::Endl;
@@ -148,12 +149,18 @@ bool ZARExtractor::extract_file(ZArchiveReader* reader, std::string_view src_pat
         }
 
         file_out.write((const char*)buffer.data(), bytes_read);
+        if (!file_out)
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), path.string());
         read_offset += bytes_read;
 
         XGDLog().print_progress(prog_processed_ += bytes_read, prog_total_);
 
         check_status_flags();
     }
+
+    file_out.close();
+    if (file_out.fail())
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), path.string());
 
     if (read_offset != reader->GetFileSize(file_handle))
     {

@@ -189,6 +189,8 @@ std::vector<std::filesystem::path> GoDWriter::write_data_files_from_avl(AvlTree&
     for (auto& file : out_files) 
     {
         file->close();
+        if (file->fail())
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close GoD fragment");
     }
     return out_part_paths;
 }
@@ -358,6 +360,8 @@ std::vector<std::filesystem::path> GoDWriter::write_data_files(const std::filesy
     for (auto& file : out_files) 
     {
         file->close();
+        if (file->fail())
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close GoD fragment");
     }
 
     return out_part_paths;
@@ -448,6 +452,8 @@ void GoDWriter::write_hashtables(const std::vector<std::filesystem::path>& part_
         current_file.seekp(0, std::ios::beg);
         current_file.write(reinterpret_cast<const char*>(master_hashtable.data()), master_hashtable.size() * sizeof(SHA1Hash));
         current_file.close();
+        if (current_file.fail())
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 
         XGDLog().print_progress(prog_processed_++, prog_total_);
     }
@@ -478,6 +484,8 @@ GoDWriter::SHA1Hash GoDWriter::finalize_hashtables(const std::vector<std::filesy
 
         std::vector<char> current_hash_buffer(GoD::BLOCK_SIZE, 0);
         current_part.read(current_hash_buffer.data(), GoD::BLOCK_SIZE);
+        if (!current_part)
+            throw XGDException(ErrCode::FILE_READ, HERE(), part_paths[i].string());
 
         SHA1Hash current_mht_hash = compute_sha1(reinterpret_cast<const char*>(current_hash_buffer.data()), GoD::BLOCK_SIZE);
 
@@ -489,11 +497,15 @@ GoDWriter::SHA1Hash GoDWriter::finalize_hashtables(const std::vector<std::filesy
             std::vector<char> last_mht(GoD::BLOCK_SIZE, 0);
             prev_part.seekg(0, std::ios::beg);
             prev_part.read(last_mht.data(), GoD::BLOCK_SIZE);
+            if (!prev_part)
+                throw XGDException(ErrCode::FILE_READ, HERE(), part_paths[i - 1].string());
             final_mht_hash = compute_sha1(last_mht.data(), GoD::BLOCK_SIZE);
         }
 
         current_part.close();
         prev_part.close();
+        if (prev_part.fail())
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
     }
 
     return final_mht_hash;
@@ -581,6 +593,10 @@ void GoDWriter::write_live_header(const std::filesystem::path& out_header_path, 
     }
 
     out_file.close();
+
+    if (out_file.fail())
+
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
 GoDWriter::Remap GoDWriter::remap_sector(const uint64_t iso_sector) 

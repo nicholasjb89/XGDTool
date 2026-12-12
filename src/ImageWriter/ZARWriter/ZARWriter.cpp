@@ -10,7 +10,13 @@ void _pack_NewOutputFile(const int32_t partIndex, void* ctx)
 {
 	PackContext* pack_context = static_cast<PackContext*>(ctx);
     
-	pack_context->current_out_file = std::ofstream(pack_context->out_filepath, std::ios::binary);
+    // This writer supports one archive file. Never silently truncate it
+    // if the library requests another part.
+    if (partIndex != 0 || pack_context->current_out_file.is_open()) {
+        pack_context->has_error = true;
+        return;
+    }
+    pack_context->current_out_file = std::ofstream(pack_context->out_filepath, std::ios::binary);
 	if (!pack_context->current_out_file.is_open()) 
     {
 		pack_context->has_error = true;
@@ -20,7 +26,11 @@ void _pack_NewOutputFile(const int32_t partIndex, void* ctx)
 void _pack_WriteOutputData(const void* data, size_t length, void* ctx)
 {
 	PackContext* pack_context = static_cast<PackContext*>(ctx);
-	pack_context->current_out_file.write(reinterpret_cast<const char*>(data), length);
+    if (pack_context->has_error)
+        return;
+    pack_context->current_out_file.write(reinterpret_cast<const char*>(data), length);
+    if (!pack_context->current_out_file)
+        pack_context->has_error = true;
 }
 
 ZARWriter::ZARWriter(std::shared_ptr<ImageReader> image_reader)
@@ -127,6 +137,9 @@ void ZARWriter::convert_from_dir(const std::filesystem::path& out_zar_path)
     }
 
     z_writer.Finalize();
+    pack_context.current_out_file.close();
+    if (pack_context.has_error || pack_context.current_out_file.fail())
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), out_zar_path.string());
 }
 
 void ZARWriter::convert_from_iso(const std::filesystem::path& out_zar_path) 
@@ -189,4 +202,7 @@ void ZARWriter::convert_from_iso(const std::filesystem::path& out_zar_path)
     }
 
     z_writer.Finalize();
+    pack_context.current_out_file.close();
+    if (pack_context.has_error || pack_context.current_out_file.fail())
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), out_zar_path.string());
 }

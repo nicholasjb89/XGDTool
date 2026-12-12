@@ -51,13 +51,14 @@ private:
 
     std::vector<StreamInfo> outfiles;
 
-    std::string file_stem;
-    std::string file_ext;
+    std::filesystem::path file_stem;
+    std::filesystem::path file_ext;
     std::filesystem::path parent_path;
 
     unsigned int current_stream{0};
     uint64_t current_position{0};
-    uint64_t max_filesize;
+    uint64_t max_filesize{UINT64_MAX};
+    bool finalized{false};
     
     std::filesystem::path get_next_filepath();
     void open_new_stream();

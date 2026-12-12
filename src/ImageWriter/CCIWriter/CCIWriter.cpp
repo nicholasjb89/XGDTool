@@ -142,6 +142,8 @@ void CCIWriter::convert_to_cci(const bool scrub)
 
     finalize_out_file(out_file, index_infos);
     out_file.close();
+    if (out_file.fail())
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
 void CCIWriter::convert_to_cci_from_avl(AvlTree& avl_tree) 
@@ -222,6 +224,8 @@ void CCIWriter::convert_to_cci_from_avl(AvlTree& avl_tree)
 
     finalize_out_file(out_file, index_infos);
     out_file.close();
+    if (out_file.fail())
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
 void CCIWriter::write_iso_header(std::ofstream& out_file, std::vector<CCI::IndexInfo>& index_infos, AvlTree& avl_tree)
@@ -416,6 +420,8 @@ void CCIWriter::check_and_manage_write(std::ofstream& out_file, std::vector<CCI:
     {
         finalize_out_file(out_file, index_infos);
         out_file.close();
+        if (out_file.fail())
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 
         out_file = std::ofstream(out_filepath_2_, std::ios::binary);
         if (!out_file.is_open())
@@ -477,7 +483,7 @@ std::vector<std::filesystem::path> CCIWriter::out_paths()
     } 
     catch (const std::exception& e) 
     {
-        XGDLog(Error) << "Warning: Failed to rename output file: " << e.what() << XGDLog::Endl;
+        throw XGDException(ErrCode::FS_RENAME, HERE(), e.what());
     }
 
     return { out_filepath_1_ };

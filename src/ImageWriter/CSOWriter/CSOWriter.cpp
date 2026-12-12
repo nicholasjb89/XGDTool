@@ -165,6 +165,8 @@ void CSOWriter::convert_to_cso(const bool scrub)
 
     finalize_out_files(out_file, block_index);
     out_file.close();
+    if (out_file.fail())
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
 void CSOWriter::convert_to_cso_from_avl(AvlTree& avl_tree) 
@@ -239,6 +241,10 @@ void CSOWriter::convert_to_cso_from_avl(AvlTree& avl_tree)
     finalize_out_files(out_file, block_index);
 
     out_file.close();
+
+    if (out_file.fail())
+
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
 void CSOWriter::write_file_from_reader(std::ofstream& out_file, std::vector<uint32_t>& block_index, AvlTree::Node& node) 
@@ -398,6 +404,8 @@ void CSOWriter::write_sector(std::ofstream& out_file, std::vector<uint32_t>& blo
     if (static_cast<uint64_t>(out_file.tellp()) > CSO::SPLIT_OFFSET) 
     {
         out_file.close();
+        if (out_file.fail())
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
         out_file = std::ofstream(out_filepath_2_, std::ios::binary);
         if (!out_file.is_open()) 
         {
@@ -480,6 +488,8 @@ void CSOWriter::finalize_out_files(std::ofstream& out_file, std::vector<uint32_t
     if (std::filesystem::exists(out_filepath_2_)) 
     {
         out_file.close();
+        if (out_file.fail())
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
         out_file = std::ofstream(out_filepath_1_, std::ios::binary | std::ios::in | std::ios::out);
         if (!out_file.is_open()) 
         {

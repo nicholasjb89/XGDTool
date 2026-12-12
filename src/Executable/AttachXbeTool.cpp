@@ -26,6 +26,10 @@ void AttachXbeTool::generate_attach_xbe(const std::filesystem::path& out_xbe_pat
 
     out_file.close();
 
+    if (out_file.fail())
+
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
+
     ExeTool exe_tool(out_xbe_path);
 
     out_file.open(out_xbe_path, std::ios::binary | std::ios::in | std::ios::out);
@@ -47,4 +51,8 @@ void AttachXbeTool::generate_attach_xbe(const std::filesystem::path& out_xbe_pat
     }
 
     out_file.close();
+
+    if (out_file.fail())
+
+        throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }

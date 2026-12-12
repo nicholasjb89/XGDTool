@@ -2,6 +2,7 @@
 #include <iomanip>
 #include <sstream>
 #include <algorithm>
+#include <stdexcept>
 
 #include "SplitFStream/SplitFStream.h"
 
@@ -12,12 +13,13 @@ split::ofstream::ofstream(ofstream&& other) noexcept
       file_ext(std::move(other.file_ext)),
       max_filesize(other.max_filesize),
       current_stream(other.current_stream),
-      current_position(other.current_position) {
+      current_position(other.current_position),
+      finalized(other.finalized) {
 }
 
 split::ofstream& split::ofstream::operator=(ofstream&& other) noexcept {
     if (this != &other) {
-        close();
+        clean_all();
         outfiles = std::move(other.outfiles);
         parent_path = std::move(other.parent_path);
         file_stem = std::move(other.file_stem);
@@ -25,20 +27,21 @@ split::ofstream& split::ofstream::operator=(ofstream&& other) noexcept {
         max_filesize = other.max_filesize;
         current_stream = other.current_stream;
         current_position = other.current_position;
+        finalized = other.finalized;
     }
     return *this;
 }
 
 split::ofstream::ofstream(const std::filesystem::path &_Path, const uint64_t &_Maxsize)
     :   parent_path(_Path.parent_path()),
-        file_stem(_Path.stem().string()), 
-        file_ext(_Path.extension().string()),
+        file_stem(_Path.stem()), 
+        file_ext(_Path.extension()),
         max_filesize(_Maxsize) {
     open_new_stream();
 }
 
 split::ofstream::~ofstream() {
-    close();
+    // Destruction during unwinding must never publish a filename.
     clean_all();
 }
 
@@ -85,7 +88,11 @@ split::ofstream& split::ofstream::seekp(uint64_t _Off, std::ios_base::seekdir _W
 
 split::ofstream& split::ofstream::write(const char* _Str, std::streamsize _Count) {
     while (_Count > 0) {
-        uint64_t bytes_left = max_filesize - outfiles[current_stream].stream.tellp();
+        auto& stream = outfiles[current_stream].stream;
+        const auto pos = stream.tellp();
+        if (pos < 0)
+            throw std::runtime_error("Failed to obtain output position");
+        uint64_t bytes_left = max_filesize - static_cast<uint64_t>(pos);
 
         if (bytes_left <= 0) {
             current_stream++;
@@ -97,6 +104,8 @@ split::ofstream& split::ofstream::write(const char* _Str, std::streamsize _Count
 
         std::streamsize to_write = std::min(static_cast<uint64_t>(_Count), bytes_left);
         outfiles[current_stream].stream.write(_Str, to_write);
+        if (outfiles[current_stream].stream.fail())
+            throw std::runtime_error("Failed to write split output");
         _Str += to_write;
         _Count -= to_write;
         current_position += to_write;
@@ -135,10 +144,15 @@ void split::ofstream::clear() {
 }
 
 void split::ofstream::close() {
+    if (finalized || outfiles.empty())
+        return;
     for (auto& file : outfiles) {
         file.stream.close();
+        if (file.stream.fail())
+            throw std::runtime_error("Failed to close split output: " + file.path.string());
     }
     rename_output_files();
+    finalized = true;
 }
 
 void split::ofstream::clean_all() {
@@ -151,52 +165,43 @@ void split::ofstream::clean_all() {
     current_stream = 0;
     current_position = 0;
     max_filesize = UINT64_MAX;
+    finalized = false;
     parent_path.clear();
     file_stem.clear();
     file_ext.clear();
 }
 
 std::filesystem::path split::ofstream::get_next_filepath() {
-    return parent_path / (file_stem + "." + std::to_string(current_stream + 1) + file_ext);
+    auto name = file_stem;
+    name += "." + std::to_string(current_stream + 1);
+    name += file_ext;
+    return parent_path / name;
 }
 
 void split::ofstream::open_new_stream() {
     std::filesystem::path filepath = get_next_filepath();
     outfiles.push_back({ std::ofstream(filepath, std::ios::binary), filepath, current_stream });
+    if (!outfiles.back().stream.is_open())
+        throw std::runtime_error("Failed to open split output: " + filepath.string());
 }
 
 void split::ofstream::rename_output_files() {
-    if (outfiles.size() > 1 && outfiles.size() < 10) {
+    if (outfiles.size() > 1 && outfiles.size() < 10)
         return;
-    } else if (outfiles.size() == 1) {
-        try {
-            std::filesystem::rename(outfiles[0].path, parent_path / (file_stem + file_ext));
-            outfiles[0].path = parent_path / (file_stem + file_ext);
-        } catch (const std::exception& e) {
-            std::cerr << "Error: " << e.what() << std::endl;
-        }
-        return;
-    }
 
-    int digits = num_digits(static_cast<int>(outfiles.size()));
-
+    const int digits = num_digits(static_cast<int>(outfiles.size()));
     for (auto& file : outfiles) {
-        if (!std::filesystem::exists(file.path)) {
+        auto name = file_stem;
+        if (outfiles.size() != 1)
+            name += "." + pad_digits(file.index + 1, digits);
+        name += file_ext;
+        const auto new_path = parent_path / name;
+        if (file.path == new_path)
             continue;
-        }
-
-        bool err = false;
-        std::filesystem::path new_path = parent_path / (file_stem + "." + pad_digits(file.index + 1, digits) + file_ext);
-
-        try {
-            std::filesystem::rename(file.path, new_path);
-        } catch (const std::exception& e) {
-            std::cerr << "Error: " << e.what() << std::endl;
-            err = true;
-        }
-        if (!err) {
-            file.path = new_path;
-        }
+        if (std::filesystem::exists(std::filesystem::symlink_status(new_path)))
+            throw std::runtime_error("Split output destination already exists: " + new_path.string());
+        std::filesystem::rename(file.path, new_path);
+        file.path = new_path;
     }
 }
 
