@@ -57,3 +57,16 @@ case-insensitive split collisions, Windows reserved names and UTF-8 truncation.
 The metadata fixture also exercises fragment discovery under a parent directory
 containing "data", ignoring unrelated files and the companion header, and uses
 an intentionally byte-reversed competing Media ID to detect host-endian lookup errors.
+
+## Optional online metadata (stage 4)
+
+XboxUnity and Repackinator are optional fallbacks. The local Xbox 360 database
+is checked first even when online lookup is permitted. Requests use HTTPS,
+HTTPS-only redirects (maximum five), a three-second connection timeout and
+10-second total timeout per request, and bounded response buffers (32 MiB for
+metadata, 1 MiB for icons). Failure or invalid metadata falls back to offline
+naming. Icons are optional, checked for a PNG signature and attempted at most
+once per title helper. No unrelated connectivity probe is made. Auto presets
+preserve --offline. The unity_response unit test uses synthetic JSON; the SVOD
+suite uses a loopback-only rejecting proxy to check offline, local-first and
+outage behavior without contacting XboxUnity.

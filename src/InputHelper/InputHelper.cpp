@@ -6,6 +6,8 @@ InputHelper::InputHelper(std::filesystem::path in_path, std::filesystem::path ou
     :   output_directory_(out_directory), 
         output_settings_((output_settings.auto_format != AutoFormat::NONE) ? get_auto_output_settings(output_settings.auto_format) : output_settings)
 {
+    // Automatic format presets must not silently enable network access.
+    output_settings_.offline_mode = output_settings.offline_mode;
     add_input(in_path);
 
     if (output_directory_.empty()) 
@@ -20,6 +22,8 @@ InputHelper::InputHelper(std::vector<std::filesystem::path> in_paths, std::files
     :   output_directory_(out_directory), 
         output_settings_((output_settings.auto_format != AutoFormat::NONE) ? get_auto_output_settings(output_settings.auto_format) : output_settings)
 {
+    // Automatic format presets must not silently enable network access.
+    output_settings_.offline_mode = output_settings.offline_mode;
     for (const auto& in_path : in_paths) 
     {
         add_input(in_path);

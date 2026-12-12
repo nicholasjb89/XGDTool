@@ -2,6 +2,8 @@
 """Deterministic CLI integration tests; uses sparse synthetic SVOD files only."""
 import argparse
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 import json
 import os
 from pathlib import Path
@@ -203,6 +205,52 @@ def main():
             run(binary, "--xiso", "--offline", item, out, env=env)
             assert manifest(out / (filename + ".iso")) == (expected_item, {"assets"})
         print("PASS: disc numbering, release collisions, split-family protection, reserved names, UTF-8 and fallback", flush=True)
+
+        # A loopback-only proxy rejects HTTPS CONNECT. No public server is
+        # needed to exercise the real transport failure and offline presets.
+        class RejectProxy(BaseHTTPRequestHandler):
+            requests = 0
+            def do_CONNECT(self):
+                type(self).requests += 1
+                self.send_error(503, "Synthetic outage")
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), RejectProxy) as proxy:
+            worker = Thread(target=proxy.serve_forever, daemon=True)
+            worker.start()
+            try:
+                url = f"http://127.0.0.1:{proxy.server_port}"
+                proxy_env = {k: v for k, v in env.items()
+                             if k.lower() not in ("http_proxy", "https_proxy", "all_proxy", "no_proxy")}
+                proxy_env.update(https_proxy=url, HTTPS_PROXY=url, all_proxy=url,
+                                 ALL_PROXY=url, no_proxy="", NO_PROXY="")
+                db.unlink()
+                for preset in ("--xiso", "--xenia"):
+                    destination = root / ("offline-" + preset[2:])
+                    destination.mkdir()
+                    run(binary, preset, "--offline", release, destination, env=proxy_env)
+                    assert manifest(destination / "12345678.iso") == (expected_release, {"assets"})
+                assert RejectProxy.requests == 0, "Offline conversion contacted proxy"
+
+                db.write_text(json.dumps([{"id": "12345678", "title": "Local First"}]), encoding="utf-8")
+                destination = root / "local-first-online"
+                destination.mkdir()
+                run(binary, "--xiso", release, destination, env=proxy_env)
+                assert manifest(destination / "Local First.iso") == (expected_release, {"assets"})
+                assert RejectProxy.requests == 0, "Local title contacted proxy"
+
+                db.unlink()
+                destination = root / "online-outage"
+                destination.mkdir()
+                log = run(binary, "--xiso", release, destination, env=proxy_env)
+                assert "Online title lookup unavailable; using offline naming." in log, log
+                assert manifest(destination / "12345678.iso") == (expected_release, {"assets"})
+                assert RejectProxy.requests == 1, RejectProxy.requests
+            finally:
+                proxy.shutdown()
+                worker.join()
+        print("PASS: offline presets, local-first network suppression, HTTPS outage fallback", flush=True)
 
         source = root / "bad"
         fixture(source, True, False)

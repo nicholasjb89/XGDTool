@@ -36,9 +36,10 @@ public:
 
 private:
     const std::string REPACK_LIST_URL = "https://raw.githubusercontent.com/Team-Resurgent/Repackinator/main/RepackList.json";
-    const std::string UNITY_URL_PREFIX = "http://xboxunity.net/Resources/Lib/TitleUpdateInfo.php?titleid=";
+    const std::string UNITY_URL_PREFIX = "https://xboxunity.net/Resources/Lib/TitleUpdateInfo.php?titleid=";
 
     bool offline_mode_{false};
+    bool icon_attempted_{false};
 
     std::filesystem::path in_dir_path_; 
     std::shared_ptr<ImageReader> image_reader_{nullptr};
@@ -71,18 +72,10 @@ private:
     std::string create_unique_name(const Xex::ExecutionInfo& xex_cert);
     void clean_title_name(std::string& title);
 
-    bool internet_connected();
-
-    // XboxUnity
-    static size_t unity_write_callback(void* contents, size_t size, size_t nmemb, void* userp);
-    std::string unity_query(const std::string& title_id);
-    std::string unity_parse_json(const std::string& json_response);
-    static size_t unity_png_write_callback(void* contents, size_t size, size_t nmemb, void* userp);
+    // Optional XboxUnity fallback
     std::string unity_get_title_name(uint32_t title_id);
     bool unity_get_title_icon(uint32_t title_id, std::vector<char>& icon_data);
 
-    // Repackinator
-    static size_t rpk_write_callback(void* contents, size_t size, size_t nmemb, std::string* s);
 };
 
 #endif // _TITLE_HELPER_H_

@@ -1,5 +1,7 @@
 #include <regex>
 #include <algorithm>
+#include <memory>
+#include "TitleHelper/UnityResponse.h"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -13,6 +15,68 @@
 #ifndef min
     #define min(a, b) ((a) < (b) ? (a) : (b))
 #endif
+
+namespace {
+constexpr size_t max_metadata_bytes = 32 * 1024 * 1024;
+constexpr size_t max_icon_bytes = 1024 * 1024;
+
+struct DownloadBuffer {
+    std::string data;
+    size_t limit;
+};
+
+size_t append_response(char* contents, size_t size, size_t count, void* user)
+{
+    auto& buffer = *static_cast<DownloadBuffer*>(user);
+    if (size && count > (buffer.limit - buffer.data.size()) / size)
+        return 0;
+    const size_t bytes = size * count;
+    try {
+        buffer.data.append(contents, bytes);
+        return bytes;
+    } catch (...) {
+        // Never unwind a C++ exception through libcurl.
+        return 0;
+    }
+}
+
+bool download_metadata(const std::string& url, size_t limit, std::string& response)
+{
+    response.clear();
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
+    if (!curl)
+        return false;
+    DownloadBuffer buffer{{}, limit};
+    curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT_MS, 3000L);
+    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, 10000L);
+    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
+    // Keep HTTPS on redirects too; leave certificate verification enabled.
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS_STR, "https");
+    curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS_STR, "https");
+#else
+    curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+    curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+#endif
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, append_response);
+    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &buffer);
+    const auto result = curl_easy_perform(curl.get());
+    long status = 0;
+    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
+    if (result != CURLE_OK || status < 200 || status >= 300 || buffer.data.empty())
+    {
+        XGDLog(Debug) << "Optional metadata download failed: " << curl_easy_strerror(result)
+                      << " (HTTP " << status << ")\n";
+        return false;
+    }
+    response.swap(buffer.data);
+    return true;
+}
+} // namespace
 
 TitleHelper::TitleHelper(std::shared_ptr<ImageReader> image_reader, bool offline_mode) 
     : offline_mode_(offline_mode), image_reader_(image_reader) 
@@ -65,20 +129,29 @@ void TitleHelper::initialize()
     // a network service for title naming when the local index has a match.
     bool initialized = platform_ == Platform::X360 && set_x360_titles_local(*exe_tool);
 
-    if (!initialized && !offline_mode_ && internet_connected()) 
+    if (!initialized && !offline_mode_)
     {
-        switch (platform_) 
+        try
         {
-            case Platform::X360:
-                initialized = set_x360_titles_online(*exe_tool);
-                break;
-            case Platform::OGX:
-                initialized = set_ogx_titles_online(*exe_tool);
-                break;
-            default:
-                throw XGDException(ErrCode::MISC, HERE(), "Invalid platform.");
+            switch (platform_)
+            {
+                case Platform::X360:
+                    initialized = set_x360_titles_online(*exe_tool);
+                    break;
+                case Platform::OGX:
+                    initialized = set_ogx_titles_online(*exe_tool);
+                    break;
+                default:
+                    break;
+            }
         }
-    } 
+        catch (const std::exception& error)
+        {
+            XGDLog(Debug) << "Optional online metadata unavailable: " << error.what() << "\n";
+        }
+        if (!initialized)
+            XGDLog() << "Online title lookup unavailable; using offline naming.\n";
+    }
 
     if (!initialized) 
     {
@@ -130,36 +203,12 @@ void TitleHelper::initialize_offline(ExeTool& exe_tool)
 
 bool TitleHelper::set_ogx_titles_online(ExeTool& exe_tool) 
 {
-    std::string url = REPACK_LIST_URL;
     std::string json_string;
-
-    CURL* curl = curl_easy_init();
-
-    if (curl) 
-    {
-        CURLcode res;
-        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, rpk_write_callback);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &json_string);
-
-        res = curl_easy_perform(curl);
-
-        if (res != CURLE_OK) 
-        {
-            std::cerr << "curl_easy_perform() failed: " << curl_easy_strerror(res) << std::endl;
-            curl_easy_cleanup(curl);
-            return false;
-        }
-
-        curl_easy_cleanup(curl);
-    } 
-    else 
-    {
-        std::cerr << "Failed to initialize CURL" << std::endl;
+    if (!download_metadata(REPACK_LIST_URL, max_metadata_bytes, json_string))
         return false;
-    }
-
-    nlohmann::json json = nlohmann::json::parse(json_string);
+    const auto json = nlohmann::json::parse(json_string, nullptr, false);
+    if (!json.is_array())
+        return false;
 
     std::stringstream title_id_ss;
     title_id_ss << std::hex << std::setw(8) << std::setfill('0') << std::uppercase << exe_tool.xbe_cert().title_id;
@@ -283,13 +332,12 @@ bool TitleHelper::set_x360_titles_online(ExeTool& exe_tool)
     title_id_ = exe_tool.title_id();
 
     std::string name = unity_get_title_name(title_id_);
-    if (name == "Error") 
-    {
-        XGDLog(Error) << "Failed to get title name from Unity." << XGDLog::Endl;
+    if (name.empty())
         return false;
-    }
 
     apply_x360_title(exe_tool, name);
+    XGDLog() << "XboxUnity title: " << StringUtils::uint32_to_hex_string(title_id_)
+             << " -> " << title_name_ << "\n";
     return true;
 }
 
@@ -362,153 +410,45 @@ void TitleHelper::apply_x360_title(ExeTool& exe_tool, const std::string& name)
         utf16_title_name_.resize(40);
 }
 
-const std::vector<char>& TitleHelper::title_icon() {
-    if (title_icon_data_.empty() && !offline_mode_ && internet_connected()) 
+const std::vector<char>& TitleHelper::title_icon()
+{
+    if (!icon_attempted_ && !offline_mode_)
     {
-        unity_get_title_icon(title_id_, title_icon_data_);
+        icon_attempted_ = true;
+        try
+        {
+            unity_get_title_icon(title_id_, title_icon_data_);
+        }
+        catch (const std::exception& error)
+        {
+            XGDLog(Debug) << "Optional title icon unavailable: " << error.what() << "\n";
+        }
     }
     return title_icon_data_;
 }
 
-bool TitleHelper::internet_connected() 
+std::string TitleHelper::unity_get_title_name(uint32_t title_id)
 {
-    CURL* curl;
-    CURLcode res;
-    bool is_connected = false;
-
-    curl = curl_easy_init();
-
-    if (curl) 
-    {
-        curl_easy_setopt(curl, CURLOPT_URL, "http://www.google.com");
-        curl_easy_setopt(curl, CURLOPT_NOBODY, 1);
-        res = curl_easy_perform(curl);
-
-        if (res == CURLE_OK) 
-        {
-            XGDLog(Debug) << "Internet connection detected." << XGDLog::Endl;
-            is_connected = true;
-        }
-
-        curl_easy_cleanup(curl);
-    }
-
-    return is_connected;
+    std::string response;
+    if (!download_metadata(UNITY_URL_PREFIX + StringUtils::uint32_to_hex_string(title_id),
+                           max_metadata_bytes, response))
+        return {};
+    uint32_t media_id = xex_cert_.media_id;
+    EndianUtils::big_32(media_id);
+    return UnityResponse::title_name(response, StringUtils::uint32_to_hex_string(media_id));
 }
 
-size_t TitleHelper::rpk_write_callback(void* contents, size_t size, size_t nmemb, std::string* s) 
+bool TitleHelper::unity_get_title_icon(uint32_t title_id, std::vector<char>& icon_data)
 {
-    size_t newLength = size * nmemb;
-    try 
-    {
-        s->append((char*)contents, newLength);
-    } 
-    catch (std::bad_alloc &e) 
-    {
-        XGDLog(Error) << "Failed to allocate memory for response: " << e.what() << XGDLog::Endl;
-        return 0;
-    }
-    return newLength;
-}
-
-size_t TitleHelper::unity_write_callback(void* contents, size_t size, size_t nmemb, void* userp) 
-{
-    ((std::string*)userp)->append((char*)contents, size * nmemb);
-    return size * nmemb;
-}
-
-std::string TitleHelper::unity_query(const std::string& title_id) 
-{
-    CURL* curl;
-    CURLcode res;
-    std::string readBuffer;
-
-    curl = curl_easy_init();
-
-    if (curl) 
-    {
-        std::string url = UNITY_URL_PREFIX + title_id;
-
-        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, unity_write_callback);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &readBuffer);
-
-        res = curl_easy_perform(curl);
-
-        if (res != CURLE_OK) 
-        {
-            XGDLog(Error) << "curl_easy_perform() failed: " << curl_easy_strerror(res) << XGDLog::Endl;
-        }
-
-        curl_easy_cleanup(curl);
-    }
-
-    return readBuffer;
-}
-
-std::string TitleHelper::unity_parse_json(const std::string& json_response) 
-{
-    auto json = nlohmann::json::parse(json_response);
-
-    if (json.contains("MediaIDS") && !json["MediaIDS"].empty()) 
-    {
-        auto updates = json["MediaIDS"][0]["Updates"];
-
-        if (!updates.empty() && updates[0].contains("Name")) 
-        {
-            return updates[0]["Name"].get<std::string>();
-        }
-    }
-    return "Error";
-}
-
-std::string TitleHelper::unity_get_title_name(uint32_t title_id) 
-{
-    std::string title_id_str = StringUtils::uint32_to_hex_string(title_id);
-    std::string response = unity_query(title_id_str);
-    return unity_parse_json(response);
-}
-
-size_t TitleHelper::unity_png_write_callback(void* contents, size_t size, size_t nmemb, void* userp) 
-{
-    size_t total_size = size * nmemb;
-    std::vector<char>* vec = static_cast<std::vector<char>*>(userp);
-    vec->insert(vec->end(), static_cast<char*>(contents), static_cast<char*>(contents) + total_size);
-    return total_size;
-}
-
-bool TitleHelper::unity_get_title_icon(uint32_t title_id, std::vector<char>& icon_data) 
-{
-    XGDLog(Debug) << "Downloading icon for title ID: " << StringUtils::uint32_to_hex_string(title_id) << XGDLog::Endl;
-
-    CURL* curl;
-    CURLcode res;
-    std::string url = "http://xboxunity.net/Resources/Lib/Icon.php?tid=" + StringUtils::uint32_to_hex_string(title_id);
-
-    curl = curl_easy_init();
-
-    if (curl) 
-    {
-        curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, unity_png_write_callback);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &icon_data);
-
-        res = curl_easy_perform(curl);
-
-        if (res != CURLE_OK) 
-        {
-            fprintf(stderr, "curl_easy_perform() failed: %s\n", curl_easy_strerror(res));
-            curl_easy_cleanup(curl);
-            return false;
-        }
-
-        curl_easy_cleanup(curl);
-        return true;
-
-    }
-
-    XGDLog(Error) << "Failed to initialize curl" << XGDLog::Endl;
-    return false;
+    std::string response;
+    if (!download_metadata("https://xboxunity.net/Resources/Lib/Icon.php?tid=" +
+                           StringUtils::uint32_to_hex_string(title_id), max_icon_bytes, response))
+        return false;
+    const std::string png_signature("\x89PNG\r\n\x1a\n", 8);
+    if (response.compare(0, png_signature.size(), png_signature) != 0)
+        return false;
+    icon_data.assign(response.begin(), response.end());
+    return true;
 }
 
 // Games on Demand
