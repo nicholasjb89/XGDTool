@@ -93,8 +93,9 @@ void InputHelper::process_all()
     }
 }
 
-void InputHelper::process_single(InputInfo input_info)
+InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
 {
+    ProcessResult result;
     try 
     {
         XGDLog() << "Processing: " << input_info.paths.front().string() + ((input_info.paths.size() > 1) ? (" and " + input_info.paths.back().string()) : "") << "\n";
@@ -123,19 +124,23 @@ void InputHelper::process_single(InputInfo input_info)
         {
             XGDLog() << "Successfully created: " << out_paths.front().string() + ((out_paths.size() > 1) ? (" and " + out_paths.back().string()) : "") << "\n";
         }
+        result.outputs = std::move(out_paths);
     } 
     catch (const XGDException& e) 
     {
+        result.error = e.what();
         reset_processor();
         failed_inputs_.insert(failed_inputs_.end(), input_info.paths.begin(), input_info.paths.end());
         XGDLog(Error) << e.what() << "\n";
     }
     catch (const std::exception& e) 
     {
+        result.error = e.what();
         reset_processor();
         failed_inputs_.insert(failed_inputs_.end(), input_info.paths.begin(), input_info.paths.end());
         XGDLog(Error) << e.what() << "\n";
     }
+    return result;
 }
 
 std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_info)

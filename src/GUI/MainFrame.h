@@ -23,6 +23,8 @@ wxDECLARE_EVENT(wxEVT_UPDATE_CURRENT_PROGRESS, wxThreadEvent);
 wxDECLARE_EVENT(wxEVT_UPDATE_TOTAL_PROGRESS, wxThreadEvent);
 wxDECLARE_EVENT(wxEVT_THREAD_COMPLETED, wxThreadEvent);
 wxDECLARE_EVENT(wxEVT_UPDATE_CURRENT_STAGE, wxThreadEvent);
+wxDECLARE_EVENT(wxEVT_FILE_RESULT, wxThreadEvent);
+wxDECLARE_EVENT(wxEVT_DATABASE_COMPLETED, wxThreadEvent);
 
 class MainFrame : public wxFrame
 {
@@ -34,7 +36,7 @@ public:
     static void update_status_field(const std::string status);
 
 private:
-    enum class Status { IDLE, PROCESSING, PAUSED, CANCELED };
+    enum class Status { IDLE, PROCESSING, PAUSED, CANCELED, UPDATING_DATABASE };
 
     struct Picker
     {
@@ -93,6 +95,11 @@ private:
     Picker output_picker_;
 
     wxListCtrl* file_list_{nullptr};
+    std::vector<wxString> result_details_;
+    wxStaticText* database_status_{nullptr};
+    wxButton* database_update_{nullptr};
+    wxButton* database_details_{nullptr};
+    wxString database_description_;
 
     wxTextCtrl* status_field_{nullptr};
     std::string stored_status_;
@@ -115,6 +122,12 @@ private:
     void on_update_total_progress(wxThreadEvent& event);
     void on_thread_completed(wxThreadEvent& event);
     void on_update_current_stage(wxThreadEvent& event);
+    void on_file_result(wxThreadEvent& event);
+    void on_database_completed(wxThreadEvent& event);
+    void on_update_database(wxCommandEvent& event);
+    void on_database_details(wxCommandEvent& event);
+    void refresh_database_status();
+    void populate_file_list();
 
     void update_current_progress_bar(uint64_t progress, uint64_t total);
     void process_files();
@@ -130,6 +143,7 @@ private:
     wxBoxSizer* create_input_picker_box(wxPanel* panel);
     wxBoxSizer* create_output_picker_box(wxPanel* panel);
     wxBoxSizer* create_info_box(wxPanel* panel);
+    wxBoxSizer* create_database_box(wxPanel* panel);
     wxBoxSizer* create_process_buttons_box(wxPanel* panel);
 
     std::string get_file_type_string(FileType type);
@@ -138,7 +152,6 @@ private:
     const char* scrub_type_to_string(ScrubType type);
     void log_output_settings(const OutputSettings& settings);
 
-    wxDECLARE_EVENT_TABLE();
 };
 
 #endif // _MAIN_FRAME_H_

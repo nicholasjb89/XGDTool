@@ -28,7 +28,12 @@ public:
     const std::vector<InputInfo>& input_infos() { return input_infos_; };
 
     void process_all();
-    void process_single(InputInfo input_info);
+    struct ProcessResult {
+        std::vector<std::filesystem::path> outputs;
+        std::string error;
+    };
+
+    ProcessResult process_single(InputInfo input_info);
 
     void cancel_processing();
     void pause_processing();

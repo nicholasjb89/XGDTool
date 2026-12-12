@@ -326,6 +326,8 @@ void InputHelper::remove_duplicate_infos(std::vector<InputInfo>& input_infos)
         return a.paths.front() < b.paths.front();
     });
 
+    if (input_infos.empty())
+        return;
     auto it = input_infos.begin();
 
     while (it != input_infos.end() - 1) 

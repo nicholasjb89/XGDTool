@@ -89,3 +89,15 @@ A successful real download is an optional manual check:
 ./build-debug/XGDTool --update-db
 ./build-debug/XGDTool --db-info
 ```
+
+## GUI integration (stage 6)
+
+Build with ENABLE_GUI=ON separately from the CLI. Manual smoke checks:
+
+1. Launch with the installed index: the Title Database row shows the count; Details shows the path and status. With an isolated empty XDG_DATA_HOME (or LOCALAPPDATA), it shows missing/invalid without preventing conversion.
+2. Update Database downloads through the shared validated updater; the UI remains responsive and competing processing controls are disabled until completion. Check success, and test an unavailable network/proxy while retaining the prior database.
+3. Enable Offline Mode: update is disabled; both XISO and Xenia presets still use the local index. Convert a known SVOD into a fresh output directory and check the actual flat filename in Output / Result. Double-click the row to see the full path.
+4. Convert the same input until both output names exist: the next conversion reports an actual collision error, and double-clicking the row shows its details. Check that previous files are unchanged.
+5. Check resizing, control clipping, pause/resume/cancel behavior, and that cancelled batches do not start remaining inputs. Repeat on Windows before release.
+
+The list reports actual output paths after conversion rather than speculative previews. No GUI automation or cross-platform UI verification is claimed.

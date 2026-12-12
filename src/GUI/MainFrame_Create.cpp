@@ -1,4 +1,5 @@
 #include "GUI/MainFrame.h"
+#include <algorithm>
 
 void MainFrame::create_frame()
 {
@@ -12,9 +13,9 @@ void MainFrame::create_frame()
 
     wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
 
-    wxFlexGridSizer* fg_sizer = new wxFlexGridSizer(12, 2, 10, 10);
+    wxFlexGridSizer* fg_sizer = new wxFlexGridSizer(0, 2, 8, 8);
     fg_sizer->AddGrowableCol(1, 1); 
-    fg_sizer->AddGrowableRow(2, 1);
+    fg_sizer->AddGrowableRow(3, 1);
 
     wxStaticText* input_label = new wxStaticText(panel, wxID_ANY, "Input Path:");
     fg_sizer->Add(input_label, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT);
@@ -24,12 +25,23 @@ void MainFrame::create_frame()
     fg_sizer->Add(output_label, 1, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT);
     fg_sizer->Add(create_output_picker_box(panel), 1, wxEXPAND);
 
+    fg_sizer->Add(new wxStaticText(panel, wxID_ANY, "Title Database:"), 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT);
+    fg_sizer->Add(create_database_box(panel), 0, wxEXPAND);
+
     wxStaticText* file_list_label = new wxStaticText(panel, wxID_ANY, "File List:");
     fg_sizer->Add(file_list_label, 2, wxALIGN_TOP | wxALIGN_RIGHT);
 
     file_list_ = new wxListCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
     file_list_->InsertColumn(0, "Format", wxLIST_FORMAT_LEFT, 60);
-    file_list_->InsertColumn(1, "Filename", wxLIST_FORMAT_LEFT, 600);
+    file_list_->InsertColumn(1, "Input", wxLIST_FORMAT_LEFT, 185);
+    file_list_->InsertColumn(2, "Output / Result", wxLIST_FORMAT_LEFT, 330);
+    file_list_->SetMinSize(wxSize(-1, 120));
+    file_list_->SetToolTip("Double-click a row to view its full output path or error");
+    file_list_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
+        const auto index = event.GetIndex();
+        if (index >= 0 && static_cast<size_t>(index) < result_details_.size())
+            wxMessageBox(result_details_[index], "Conversion result", wxOK | wxICON_INFORMATION, this);
+    });
 
     fg_sizer->Add(file_list_, 1, wxEXPAND);
 
@@ -52,20 +64,20 @@ void MainFrame::create_frame()
     wxBoxSizer* settings_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     settings_sizer->Add(create_out_format_radio_box(panel), 0, wxEXPAND);
-    settings_sizer->AddSpacer(80);
+    settings_sizer->AddSpacer(16);
     settings_sizer->Add(create_out_scrub_radio_box(panel), 0, wxEXPAND);
-    settings_sizer->AddSpacer(80);
+    settings_sizer->AddSpacer(16);
     settings_sizer->Add(create_out_settings_check_box(panel), 0, wxEXPAND);
 
     settings_progress_bar_sizer->Add(settings_sizer, 0, wxEXPAND);
     settings_progress_bar_sizer->AddSpacer(10);
 
-    current_progress_bar_ = new wxGauge(panel, wxID_ANY, 100, wxDefaultPosition, wxSize(-1, 25));
-    total_progress_bar_ = new wxGauge(panel, wxID_ANY, 100, wxDefaultPosition, wxSize(-1, 25));
+    current_progress_bar_ = new wxGauge(panel, wxID_ANY, 100, wxDefaultPosition, wxDefaultSize);
+    total_progress_bar_ = new wxGauge(panel, wxID_ANY, 100, wxDefaultPosition, wxDefaultSize);
 
     status_field_ = new wxTextCtrl(panel, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
     status_field_->SetBackgroundStyle(wxBG_STYLE_ERASE);
-    status_field_->SetLabel("Idle");
+    status_field_->SetValue("Idle");
 
     settings_progress_bar_sizer->Add(status_field_, 0, wxEXPAND);
     settings_progress_bar_sizer->AddSpacer(10);
@@ -85,8 +97,31 @@ void MainFrame::create_frame()
     main_sizer->Add(fg_sizer, 1, wxALL | wxEXPAND, 10);
 
     panel->SetSizer(main_sizer);
+    auto* frame_sizer = new wxBoxSizer(wxVERTICAL);
+    frame_sizer->Add(panel, 1, wxEXPAND);
+    SetSizer(frame_sizer);
+    const auto previous = GetSize();
+    frame_sizer->SetSizeHints(this);
+    const auto fitted = GetSize();
+    SetSize(wxSize(std::max(previous.GetWidth(), fitted.GetWidth()),
+                   std::max(previous.GetHeight(), fitted.GetHeight())));
 
     update_controls_state();
+}
+
+wxBoxSizer* MainFrame::create_database_box(wxPanel* panel)
+{
+    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
+    database_status_ = new wxStaticText(panel, wxID_ANY, "Checking database...");
+    database_update_ = new wxButton(panel, wxID_ANY, "Update Database");
+    database_details_ = new wxButton(panel, wxID_ANY, "Details");
+    database_update_->SetToolTip("Download and validate x360db (disabled in offline mode)");
+    database_update_->Bind(wxEVT_BUTTON, &MainFrame::on_update_database, this);
+    database_details_->Bind(wxEVT_BUTTON, &MainFrame::on_database_details, this);
+    sizer->Add(database_status_, 1, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(database_update_, 0, wxLEFT, 5);
+    sizer->Add(database_details_, 0, wxLEFT, 5);
+    return sizer;
 }
 
 wxBoxSizer* MainFrame::create_input_picker_box(wxPanel* panel)
@@ -127,9 +162,9 @@ wxBoxSizer* MainFrame::create_process_buttons_box(wxPanel* panel)
 {
     wxBoxSizer* buttons_sizer = new wxBoxSizer(wxVERTICAL);
 
-    process_buttons_.process = new wxButton(panel, wxID_ANY, "Process All", wxDefaultPosition, wxSize(100, 25));
-    process_buttons_.pause = new wxButton(panel, wxID_ANY, "Pause", wxDefaultPosition, wxSize(100, 25));
-    process_buttons_.cancel = new wxButton(panel, wxID_ANY, "Cancel", wxDefaultPosition, wxSize(100, 25));
+    process_buttons_.process = new wxButton(panel, wxID_ANY, "Process All", wxDefaultPosition, wxDefaultSize);
+    process_buttons_.pause = new wxButton(panel, wxID_ANY, "Pause", wxDefaultPosition, wxDefaultSize);
+    process_buttons_.cancel = new wxButton(panel, wxID_ANY, "Cancel", wxDefaultPosition, wxDefaultSize);
 
     process_buttons_.process->SetToolTip("Process all files in the File List");
     process_buttons_.process->Bind(wxEVT_BUTTON, &MainFrame::on_process_all, this);
@@ -189,7 +224,8 @@ wxBoxSizer* MainFrame::create_out_settings_check_box(wxPanel* panel)
     out_settings_cbs_.attach_xbe->SetToolTip("Generates an attach XBE file along with the output file");
     out_settings_cbs_.allowed_media_xbe->SetToolTip("Patches the Allowed Media field in resulting XBE files");
     out_settings_cbs_.rename_xbe->SetToolTip("Replaces the title field of resulting XBE files with one found in the database");
-    out_settings_cbs_.offline_mode->SetToolTip("Disables online functionality, will result in less accurate file naming");
+    out_settings_cbs_.offline_mode->SetToolTip("Disable network lookups and updates; installed title database remains available");
+    out_settings_cbs_.offline_mode->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { update_button_states(); });
     
     out_settings_sizer->Add(out_settings_cbs_.split, 0, wxEXPAND);
     out_settings_sizer->Add(out_settings_cbs_.attach_xbe, 0, wxEXPAND);

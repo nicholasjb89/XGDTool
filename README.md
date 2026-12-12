@@ -75,6 +75,11 @@ Conversions check the local database first and fall back to online metadata
 unless `--offline` is set. Xbox 360 ISOs use flat output filenames, with
 disc numbers where known and Title IDs when no title is available.
 
+The GUI exposes the same installed database through the Title Database row,
+with Update Database and Details controls. Offline Mode disables network
+lookups and database updates, but retains local naming. The file list shows
+actual output filenames or conversion errors; double-click a row for details.
+
 ### Settings flags
 These arguments can be stacked, though not all output formats will use them, in that case the option is ignored. If any conflicting settings are provided (e.g. full/partial scrub), the last one will be used. 
 - ```--partial-scrub```  Scrubs and trims the output image, random padding data is removed.
