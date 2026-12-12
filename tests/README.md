@@ -290,7 +290,7 @@ results and output mappings. Export Game List exports only checked rows, using
 the existing CSV schema. Check all games to export the complete queue. No checked
 rows disables processing and export. Selection is locked while processing or
 updating the database, and preserved when refreshing titles or adding/removing
-other games. This uses native wxListCtrl checkboxes (wxWidgets 3.1+).
+other games. The Use column uses wxDataViewListCtrl toggle cells, available in wxWidgets 3.0 and later.
 
 ## Checked queue regression
 

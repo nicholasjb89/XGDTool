@@ -489,7 +489,7 @@ void MainFrame::on_remove_selected(wxCommandEvent&)
         return;
     // Delete backwards so the remaining selected indices stay valid.
     for (long index = file_list_->GetItemCount(); index-- > 0; )
-        if (file_list_->GetItemState(index, wxLIST_STATE_SELECTED) & wxLIST_STATE_SELECTED)
+        if (file_list_->IsRowSelected(index))
             queue_.erase(queue_.begin() + index);
     populate_file_list();
 }
@@ -553,14 +553,20 @@ void MainFrame::on_export_game_list(wxCommandEvent&)
     }
 }
 
-void MainFrame::on_queue_check(wxListEvent& event)
+void MainFrame::on_queue_check(wxDataViewEvent& event)
 {
     if (rebuilding_file_list_ || current_status_ != Status::IDLE || closing_)
         return;
-    const auto index = event.GetIndex();
+    const auto item = event.GetItem();
+    if (!item.IsOk())
+        return;
+    const auto index = file_list_->ItemToRow(item);
     if (index < 0 || static_cast<std::size_t>(index) >= queue_.size())
         return;
-    queue_[index].enabled = file_list_->IsItemChecked(index);
+    const bool checked = file_list_->GetToggleValue(index, 0);
+    if (queue_[index].enabled == checked)
+        return;
+    queue_[index].enabled = checked;
     update_queue_count();
     update_button_states();
 }
@@ -573,7 +579,7 @@ void MainFrame::set_all_checked(bool checked)
         entry.enabled = checked;
     rebuilding_file_list_ = true;
     for (long i = 0; i < file_list_->GetItemCount(); ++i)
-        file_list_->CheckItem(i, checked);
+        file_list_->SetToggleValue(checked, i, 0);
     rebuilding_file_list_ = false;
     update_queue_count();
     update_button_states();
@@ -594,10 +600,12 @@ void MainFrame::populate_file_list()
     file_list_->DeleteAllItems();
     for (const auto& entry : queue_)
     {
-        const long index = file_list_->InsertItem(file_list_->GetItemCount(), entry.title);
-        file_list_->SetItem(index, 1, get_file_type_string(entry.input.file_type));
-        file_list_->SetItem(index, 2, entry.result);
-        file_list_->CheckItem(index, entry.enabled);
+        wxVector<wxVariant> values;
+        values.push_back(wxVariant(entry.enabled));
+        values.push_back(wxVariant(entry.title));
+        values.push_back(wxVariant(display_text(get_file_type_string(entry.input.file_type))));
+        values.push_back(wxVariant(entry.result));
+        file_list_->AppendItem(values);
     }
     file_list_->Thaw();
     rebuilding_file_list_ = false;
@@ -650,7 +658,7 @@ void MainFrame::on_file_result(wxThreadEvent& event)
         }
         entry.result = names.empty() ? wxString("Completed") : "Created: " + names;
     }
-    file_list_->SetItem(index, 2, entry.result);
+    file_list_->SetTextValue(entry.result, index, 3);
 }
 
 void MainFrame::refresh_database_status()

@@ -31,19 +31,24 @@ void MainFrame::create_frame()
     wxStaticText* file_list_label = new wxStaticText(panel, wxID_ANY, "File List:");
     fg_sizer->Add(file_list_label, 2, wxALIGN_TOP | wxALIGN_RIGHT);
 
-    file_list_ = new wxListCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT);
-    file_list_->EnableCheckBoxes(true);
-    file_list_->Bind(wxEVT_LIST_ITEM_CHECKED, &MainFrame::on_queue_check, this);
-    file_list_->Bind(wxEVT_LIST_ITEM_UNCHECKED, &MainFrame::on_queue_check, this);
-    file_list_->InsertColumn(0, "Game title", wxLIST_FORMAT_LEFT, 245);
-    file_list_->InsertColumn(1, "Format", wxLIST_FORMAT_LEFT, 85);
-    file_list_->InsertColumn(2, "Output / Result", wxLIST_FORMAT_LEFT, 300);
+    // DataView toggle columns work with wxWidgets 3.0, unlike the
+    // newer wxListCtrl checkbox API.
+    file_list_ = new wxDataViewListCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_MULTIPLE);
+    file_list_->AppendToggleColumn("Use", wxDATAVIEW_CELL_ACTIVATABLE, 48, wxALIGN_CENTER);
+    file_list_->AppendTextColumn("Game title", wxDATAVIEW_CELL_INERT, 245);
+    file_list_->AppendTextColumn("Format", wxDATAVIEW_CELL_INERT, 85);
+    file_list_->AppendTextColumn("Output / Result", wxDATAVIEW_CELL_INERT, 300);
+    file_list_->Bind(wxEVT_DATAVIEW_ITEM_VALUE_CHANGED, &MainFrame::on_queue_check, this);
     file_list_->SetMinSize(wxSize(-1, 120));
     file_list_->SetToolTip("Check games to process or export. Double-click for source path, IDs, and conversion result.");
-    file_list_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { update_button_states(); });
-    file_list_->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { update_button_states(); });
-    file_list_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
-        const auto index = event.GetIndex();
+    file_list_->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent&) {
+        if (!rebuilding_file_list_)
+            update_button_states();
+    });
+    file_list_->Bind(wxEVT_DATAVIEW_ITEM_ACTIVATED, [this](wxDataViewEvent& event) {
+        if (!event.GetItem().IsOk())
+            return;
+        const auto index = file_list_->ItemToRow(event.GetItem());
         if (index >= 0 && static_cast<size_t>(index) < queue_.size())
         {
             const auto& entry = queue_[index];

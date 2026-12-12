@@ -12,7 +12,7 @@
 #include <wx/wx.h>
 #include <wx/gbsizer.h>
 #include <wx/grid.h>
-#include <wx/listctrl.h>
+#include <wx/dataview.h>
 #include <wx/hyperlink.h>
 
 #include "XGD.h"
@@ -122,7 +122,7 @@ private:
     wxStaticText* queue_count_{nullptr};
     Picker output_picker_;
 
-    wxListCtrl* file_list_{nullptr};
+    wxDataViewListCtrl* file_list_{nullptr};
     wxStaticText* database_status_{nullptr};
     wxButton* database_update_{nullptr};
     wxButton* database_details_{nullptr};
@@ -145,7 +145,7 @@ private:
     void on_remove_selected(wxCommandEvent& event);
     void on_clear_queue(wxCommandEvent& event);
     void on_export_game_list(wxCommandEvent& event);
-    void on_queue_check(wxListEvent& event);
+    void on_queue_check(wxDataViewEvent& event);
     void set_all_checked(bool checked);
     void update_queue_count();
     void append_inputs(const std::vector<std::filesystem::path>& paths);
