@@ -147,8 +147,14 @@ wxBoxSizer* MainFrame::create_input_picker_box(wxPanel* panel)
     buttons->Add(remove_selected_, 0, wxRIGHT, 4);
     buttons->Add(clear_queue_, 0);
     sizer->Add(buttons, 0, wxEXPAND);
+    auto* export_row = new wxBoxSizer(wxHORIZONTAL);
     queue_count_ = new wxStaticText(panel, wxID_ANY, "0 queued");
-    sizer->Add(queue_count_, 0, wxTOP, 4);
+    export_game_list_ = new wxButton(panel, wxID_ANY, "Export Game List");
+    export_game_list_->SetToolTip("Save source paths, game metadata and actual conversion results to CSV");
+    export_game_list_->Bind(wxEVT_BUTTON, &MainFrame::on_export_game_list, this);
+    export_row->Add(queue_count_, 1, wxALIGN_CENTER_VERTICAL);
+    export_row->Add(export_game_list_, 0);
+    sizer->Add(export_row, 0, wxEXPAND | wxTOP, 4);
     return sizer;
 }
 

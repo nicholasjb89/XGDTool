@@ -99,6 +99,12 @@ private:
         wxString preview_error;
         wxString result;
         wxString result_details;
+        std::string title_id;
+        std::string media_id;
+        std::string disc_number;
+        std::string disc_count;
+        std::filesystem::path output_path;
+        std::string export_status;
     };
     std::vector<QueueEntry> queue_;
     std::filesystem::path output_path_;
@@ -107,6 +113,7 @@ private:
     wxButton* add_directory_{nullptr};
     wxButton* remove_selected_{nullptr};
     wxButton* clear_queue_{nullptr};
+    wxButton* export_game_list_{nullptr};
     wxStaticText* queue_count_{nullptr};
     Picker output_picker_;
 
@@ -132,6 +139,7 @@ private:
     void on_add_directory(wxCommandEvent& event);
     void on_remove_selected(wxCommandEvent& event);
     void on_clear_queue(wxCommandEvent& event);
+    void on_export_game_list(wxCommandEvent& event);
     void append_inputs(const std::vector<std::filesystem::path>& paths);
     void inspect_entry(QueueEntry& entry, const TitleDatabase& database);
     void reset_queue_result(QueueEntry& entry);

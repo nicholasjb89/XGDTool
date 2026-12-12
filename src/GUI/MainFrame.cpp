@@ -7,6 +7,8 @@
 #include "Utils/StringUtils.h"
 
 #include "GUI/MainFrame.h"
+#include "GUI/GameListCsv.h"
+#include <fstream>
 
 namespace {
 wxString display_path(const std::filesystem::path& path)
@@ -22,6 +24,11 @@ std::filesystem::path selected_path(const wxString& value)
 wxString display_text(const std::string& value)
 {
     return wxString::FromUTF8(value.c_str());
+}
+std::string csv_text(const wxString& value)
+{
+    const auto bytes = value.utf8_str();
+    return std::string(bytes.data() ? bytes.data() : "", bytes.length());
 }
 }
 
@@ -353,6 +360,10 @@ void MainFrame::inspect_entry(QueueEntry& entry, const TitleDatabase& database)
     const auto& path = input.paths.front();
     entry.title = display_path(path.stem());
     entry.preview_error.clear();
+    entry.title_id.clear();
+    entry.media_id.clear();
+    entry.disc_number.clear();
+    entry.disc_count.clear();
     entry.metadata = "Source:\n";
     for (const auto& part : input.paths)
         entry.metadata += display_path(part) + "\n";
@@ -399,6 +410,7 @@ void MainFrame::inspect_entry(QueueEntry& entry, const TitleDatabase& database)
                 break;
         }
         const auto id = StringUtils::uint32_to_hex_string(exe->title_id());
+        entry.title_id = id;
         entry.metadata += "\nTitle ID: " + display_text(id);
         if (exe->platform() == Platform::X360)
         {
@@ -406,6 +418,12 @@ void MainFrame::inspect_entry(QueueEntry& entry, const TitleDatabase& database)
             uint32_t media = cert.media_id;
             EndianUtils::big_32(media);
             const auto media_id = StringUtils::uint32_to_hex_string(media);
+            entry.media_id = media_id;
+            if (cert.disc_number > 0 && cert.disc_number <= cert.disc_count)
+            {
+                entry.disc_number = std::to_string(cert.disc_number);
+                entry.disc_count = std::to_string(cert.disc_count);
+            }
             entry.metadata += "\nMedia ID: " + display_text(media_id);
             auto title = database.lookup(id, media_id);
             entry.title = title ? display_text(*title) : "Unknown Game [" + display_text(id) + "]";
@@ -435,6 +453,8 @@ void MainFrame::inspect_entry(QueueEntry& entry, const TitleDatabase& database)
 
 void MainFrame::reset_queue_result(QueueEntry& entry)
 {
+    entry.output_path.clear();
+    entry.export_status = entry.preview_error.empty() ? "pending" : "invalid";
     entry.result = entry.preview_error.empty() ? wxString("Pending") : wxString("Invalid input");
     entry.result_details = entry.preview_error.empty() ? wxString("Not processed yet.") : entry.preview_error;
 }
@@ -474,6 +494,53 @@ void MainFrame::on_clear_queue(wxCommandEvent&)
     populate_file_list();
 }
 
+void MainFrame::on_export_game_list(wxCommandEvent&)
+{
+    if (current_status_ != Status::IDLE || closing_ || queue_.empty())
+        return;
+
+    wxFileDialog dialog(this, "Export game list", display_path(output_path_),
+                        "game_list.csv", "CSV files (*.csv)|*.csv",
+                        wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (dialog.ShowModal() != wxID_OK)
+        return;
+
+    try
+    {
+        const auto path = selected_path(dialog.GetPath());
+        if (GameListCsv::path_text(path.extension()) != ".csv" &&
+            GameListCsv::path_text(path.extension()) != ".CSV")
+            throw std::runtime_error("Choose a .csv filename");
+
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out)
+            throw std::runtime_error("Cannot open game list for writing");
+        GameListCsv::write_row(out, GameListCsv::header());
+        for (const auto& entry : queue_)
+        {
+            const auto& sources = entry.input.paths;
+            GameListCsv::write_row(out, {
+                csv_text(entry.title), entry.title_id, entry.media_id,
+                entry.disc_number, entry.disc_count,
+                get_file_type_string(entry.input.file_type),
+                sources.empty() ? "" : GameListCsv::path_text(std::filesystem::absolute(sources.front())),
+                std::to_string(sources.size()),
+                entry.output_path.empty() ? "" : GameListCsv::path_text(std::filesystem::absolute(entry.output_path)),
+                entry.export_status, csv_text(entry.result_details)
+            });
+        }
+        out.close();
+        if (!out)
+            throw std::runtime_error("Failed to finish writing game list");
+        status_field_->SetValue(wxString::Format("Exported %llu game(s): ",
+            static_cast<unsigned long long>(queue_.size())) + display_path(path));
+    }
+    catch (const std::exception& e)
+    {
+        wxMessageBox(display_text(e.what()), "Game list export failed", wxOK | wxICON_ERROR, this);
+    }
+}
+
 void MainFrame::populate_file_list()
 {
     file_list_->Freeze();
@@ -496,23 +563,33 @@ void MainFrame::on_file_result(wxThreadEvent& event)
         return;
     auto& entry = queue_[index];
     const auto result = event.GetPayload<InputHelper::ProcessResult>();
+    entry.output_path.clear();
     if (result.cancelled)
     {
+        entry.export_status = "cancelled";
         entry.result = "Cancelled";
         entry.result_details = "Conversion cancelled before publication. Retry to process again.";
     }
     else if (!result.skipped_output.empty())
     {
+        entry.export_status = "skipped";
+        entry.output_path = result.skipped_output;
         entry.result = "Skipped - already exists";
         entry.result_details = "Existing output (not modified):\n" + display_path(result.skipped_output);
     }
     else if (!result.error.empty())
     {
+        entry.export_status = "failed";
         entry.result_details = display_text(result.error);
         entry.result = "Failed: " + entry.result_details;
     }
     else
     {
+        entry.export_status = "created";
+        // The independent verifier supports one output image, not split
+        // sets or auxiliary files. Never guess which member to verify.
+        if (result.outputs.size() == 1)
+            entry.output_path = result.outputs.front();
         entry.result_details = "Created:\n";
         wxString names;
         for (const auto& path : result.outputs)
@@ -779,6 +856,7 @@ void MainFrame::update_button_states()
     add_directory_->Enable(!processing);
     remove_selected_->Enable(!processing && file_list_->GetSelectedItemCount() > 0);
     clear_queue_->Enable(!processing && !queue_.empty());
+    export_game_list_->Enable(!processing && !queue_.empty());
     output_picker_.button->Enable(!processing);
 
     out_format_rbs_.iso->Enable(!processing);
