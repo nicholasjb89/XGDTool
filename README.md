@@ -215,3 +215,14 @@ Keep the original `.data` directory and its companion package header available.
 If files are moved, re-export or correct the paths in the CSV. Relative paths
 are resolved against the CSV's directory. CSV text is UTF-8 and fields are
 quoted; titles/details are data, not spreadsheet formulas.
+
+### Select games to process or export
+
+Every newly added game is checked by default. Uncheck a row to leave it in the
+queue without processing it. Check All and Uncheck All provide bulk selection.
+Process Checked processes only checked rows, preserving unchecked rows' previous
+results and output mappings. Export Game List exports only checked rows, using
+the existing CSV schema. Check all games to export the complete queue. No checked
+rows disables processing and export. Selection is locked while processing or
+updating the database, and preserved when refreshing titles or adding/removing
+other games. This uses native wxListCtrl checkboxes (wxWidgets 3.1+).
