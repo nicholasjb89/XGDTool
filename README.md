@@ -181,3 +181,37 @@ Extraction rejects unsafe or colliding paths instead of silently dropping
 files. For conversion and listing, exit status 0 means all inputs succeeded or
 were skipped; 1 indicates a processing failure or cancellation. Batches
 continue processing later entries after an individual failure.
+
+### Export and verify a game list
+
+In the GUI, add the original Xbox 360 backup directory, select the directory
+containing the converted XISOs, choose XISO (with splitting disabled), and
+run Process All. Existing outputs are skipped without rewriting them. Click
+**Export Game List** and save `game_list.csv`. The CSV records game titles,
+Title IDs, Media IDs, disc information, absolute source paths, actual output
+paths, and queue results. Each SVOD package has its own row; the source path
+points to its individual `.data` directory.
+
+Run the independent, read-only verifier from the repository root:
+
+```bash
+python3 tests/verify_conversion.py --csv /path/to/game_list.csv
+```
+
+Every mapped created/skipped row is compared by file names, directories,
+sizes and SHA-256 hashes. No output filename is guessed from the game title.
+The verifier continues after mismatches or per-game read errors and prints a
+batch summary. Exit codes: 0 = every row passed; 1 = mismatched contents;
+2 = read error, unsupported/unprocessed row, invalid CSV or empty list.
+Errors/unverified rows take precedence over content mismatches for exit status.
+Single-pair verification with two positional paths remains supported.
+
+You can export the queue before processing for identification purposes, but
+pending/failed/cancelled rows and multi-output conversions have no verified
+output mapping. CSV verification supports SVOD and single-file XISO sources
+with single-file XISO output; split images and other formats are unverified.
+An existing-name skip is only a candidate mapping, not proof of integrity.
+Keep the original `.data` directory and its companion package header available.
+If files are moved, re-export or correct the paths in the CSV. Relative paths
+are resolved against the CSV's directory. CSV text is UTF-8 and fields are
+quoted; titles/details are data, not spreadsheet formulas.

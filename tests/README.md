@@ -235,3 +235,48 @@ The SVOD suite tests actual extraction, unsafe-name cleanup, valid dotted
 names, unsafe ZAR unpacking on Linux, and mixed batch exit status. Controlled
 regression failures must now return 1. Existing ZAR round-trip and transactional
 output tests remain in the suite.
+
+### Export and verify a game list
+
+In the GUI, add the original Xbox 360 backup directory, select the directory
+containing the converted XISOs, choose XISO (with splitting disabled), and
+run Process All. Existing outputs are skipped without rewriting them. Click
+**Export Game List** and save `game_list.csv`. The CSV records game titles,
+Title IDs, Media IDs, disc information, absolute source paths, actual output
+paths, and queue results. Each SVOD package has its own row; the source path
+points to its individual `.data` directory.
+
+Run the independent, read-only verifier from the repository root:
+
+```bash
+python3 tests/verify_conversion.py --csv /path/to/game_list.csv
+```
+
+Every mapped created/skipped row is compared by file names, directories,
+sizes and SHA-256 hashes. No output filename is guessed from the game title.
+The verifier continues after mismatches or per-game read errors and prints a
+batch summary. Exit codes: 0 = every row passed; 1 = mismatched contents;
+2 = read error, unsupported/unprocessed row, invalid CSV or empty list.
+Errors/unverified rows take precedence over content mismatches for exit status.
+Single-pair verification with two positional paths remains supported.
+
+You can export the queue before processing for identification purposes, but
+pending/failed/cancelled rows and multi-output conversions have no verified
+output mapping. CSV verification supports SVOD and single-file XISO sources
+with single-file XISO output; split images and other formats are unverified.
+An existing-name skip is only a candidate mapping, not proof of integrity.
+Keep the original `.data` directory and its companion package header available.
+If files are moved, re-export or correct the paths in the CSV. Relative paths
+are resolved against the CSV's directory. CSV text is UTF-8 and fields are
+quoted; titles/details are data, not spreadsheet formulas.
+
+## Game list CSV regression
+
+The `game_list_csv` CTest checks the GUI's CSV quoting and field schema.
+The synthetic SVOD suite invokes the verifier with CSVs containing valid
+created/skipped mappings, quoted Unicode titles, mismatched images, missing
+outputs, pending rows and an empty list. Manual GUI smoke test: add two
+original packages (including separate discs if available), select an existing
+ISO directory, process/skip, export, and run the command above. Confirm the
+CSV contains the exact `.data` and `.iso` paths and both rows pass. Also export
+before processing to check that pending rows have blank output paths.
