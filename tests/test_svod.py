@@ -517,6 +517,25 @@ def main():
             assert len(data) == size and hashlib.sha256(data).hexdigest() == digest
         print("PASS: unsafe extraction paths rejected and safe dotted names preserved", flush=True)
 
+        # On Linux the writer can represent a Windows-reserved filename
+        # inside a synthetic ZAR. Both extraction and unpack-to-image
+        # must reject it, without leaving the private staging tree.
+        if os.name != "nt":
+            src = root / "unsafe-zar-source"
+            fixture(src, True, False)
+            replace_sibling_name(src, b"NUL.txt")
+            zar_out = root / "unsafe-zar-output"
+            zar_out.mkdir()
+            run(binary, "--zar", "--offline", src, zar_out, env=env)
+            archive = zar_out / "Batch Game.zar"
+            for fmt in ("--extract", "--xiso"):
+                dest = root / ("unsafe-zar-" + fmt[2:])
+                dest.mkdir()
+                run(binary, fmt, "--offline", archive, dest, env=env,
+                    fail="Unsafe extraction path")
+                assert not list(dest.iterdir()), list(dest.iterdir())
+            print("PASS: unsafe ZAR extraction and temporary unpacking rejected", flush=True)
+
         mixed = root / "rc4-mixed"
         mixed.mkdir()
         bad = mixed / "a-invalid"
