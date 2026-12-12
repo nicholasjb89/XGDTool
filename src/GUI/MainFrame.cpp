@@ -1,5 +1,7 @@
 #include <chrono>
 #include <algorithm>
+#include <stdexcept>
+#include <wx/utils.h>
 #include "TitleHelper/DatabaseMaintenance.h"
 #include "Utils/EndianUtils.h"
 #include "Utils/StringUtils.h"
@@ -342,7 +344,8 @@ void MainFrame::inspect_entry(QueueEntry& entry, const TitleDatabase& database)
                 std::unique_ptr<ZArchiveReader> archive(ZArchiveReader::OpenFromFile(path));
                 if (!archive)
                     throw std::runtime_error("Cannot open ZArchive");
-                entry.metadata += "\nTitle preview unavailable for ZArchive; showing archive filename.";
+                entry.metadata = "Game: " + entry.title + "\n\n" + entry.metadata +
+                    "\nTitle preview unavailable for ZArchive; showing archive filename.";
                 return;
             }
             default:
@@ -398,7 +401,12 @@ void MainFrame::refresh_queue_titles()
     std::string error;
     database.load(TitleDatabase::default_path(), error);
     for (auto& entry : queue_)
+    {
+        const bool not_processed = entry.result == "Pending" || entry.result == "Invalid input";
         inspect_entry(entry, database);
+        if (not_processed)
+            reset_queue_result(entry);
+    }
     populate_file_list();
 }
 

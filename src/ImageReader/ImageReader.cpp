@@ -145,6 +145,7 @@ void ImageReader::populate_directory_entries(bool exe_only)
 
     std::vector<Xiso::DirectoryEntry> unprocessed_entries;
     unprocessed_entries.push_back(root_entry);
+    std::unordered_set<uint64_t> visited_executable_nodes;
 
     while (!unprocessed_entries.empty())
     {
@@ -157,6 +158,11 @@ void ImageReader::populate_directory_entries(bool exe_only)
         }
 
         uint64_t current_position = image_offset() + current_entry.position + (current_entry.offset * sizeof(uint32_t));
+
+        // Queue previews search only the root directory for its executable.
+        // Detect corrupt cyclic directory links rather than looping forever.
+        if (exe_only && !visited_executable_nodes.insert(current_position).second)
+            throw XGDException(ErrCode::ISO_INVALID, HERE(), "Cyclic executable directory entries");
 
         Xiso::DirectoryEntry read_entry;
         read_bytes(current_position, sizeof(Xiso::DirectoryEntry::Header), reinterpret_cast<char*>(&read_entry.header));

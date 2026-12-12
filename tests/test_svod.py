@@ -281,6 +281,14 @@ def main():
         title.mkdir(parents=True)
         expected_one = fixture(title / "one", True, False, disc=1, discs=2)
         expected_two = fixture(title / "two", True, False, disc=2, discs=2)
+        # Move both packages beside their matching headers, as on a real
+        # dashboard content directory, rather than using wrapper folders.
+        for name in ("one", "two"):
+            (title / name / "package.data").rename(title / (name + ".data"))
+            (title / name / "package").rename(title / name / (name + "-header"))
+            (title / name / (name + "-header")).rename(title / (name + ".header"))
+            (title / name).rmdir()
+            (title / (name + ".header")).rename(title / name)
         db.parent.mkdir(parents=True, exist_ok=True)
         db.write_text(json.dumps([{"id": "12345678", "title": "Batch Game"}]), encoding="utf-8")
         batch_out = root / "batch-output"
@@ -289,6 +297,10 @@ def main():
         assert log.count("Successfully created:") == 2, log
         assert manifest(batch_out / "Batch Game (Disc 1).iso") == (expected_one, {"assets"})
         assert manifest(batch_out / "Batch Game (Disc 2).iso") == (expected_two, {"assets"})
+        single_out = root / "single-package-output"
+        single_out.mkdir()
+        run(binary, "--xiso", "--offline", str(title / "one.data") + "/", single_out, env=env)
+        assert manifest(single_out / "Batch Game (Disc 1).iso") == (expected_one, {"assets"})
         print("PASS: recursive batch discovery separates dashboard packages", flush=True)
 
         source = root / "bad"

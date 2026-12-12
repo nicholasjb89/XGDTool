@@ -119,7 +119,11 @@ std::vector<InputHelper::InputInfo> InputHelper::discover_inputs(const std::file
         }
     };
 
-    scan(root, 0, true);
+    // A trailing separator or explicitly selected symlink must not hide
+    // the package extension. Canonicalize before classifying the root.
+    std::error_code ec;
+    const auto resolved = fs::weakly_canonical(root, ec);
+    scan(ec ? root : resolved, 0, true);
     if (found.empty())
         add(FileType::UNKNOWN, {root}, "No supported game inputs found");
     return found;
