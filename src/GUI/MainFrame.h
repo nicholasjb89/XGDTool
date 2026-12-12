@@ -18,6 +18,7 @@
 #include "XGD.h"
 #include "InputHelper/Types.h"
 #include "InputHelper/InputHelper.h"
+#include "TitleHelper/TitleDatabase.h"
 
 wxDECLARE_EVENT(wxEVT_UPDATE_CURRENT_PROGRESS, wxThreadEvent);
 wxDECLARE_EVENT(wxEVT_UPDATE_TOTAL_PROGRESS, wxThreadEvent);
@@ -88,14 +89,25 @@ private:
     std::atomic<Status> current_status_{Status::IDLE};
     std::unique_ptr<std::thread> processing_thread_{nullptr};
     std::unique_ptr<InputHelper> input_helper_{nullptr};
-    std::vector<std::filesystem::path> input_paths_;
+    struct QueueEntry {
+        InputHelper::InputInfo input;
+        wxString title;
+        wxString metadata;
+        wxString preview_error;
+        wxString result;
+        wxString result_details;
+    };
+    std::vector<QueueEntry> queue_;
     std::filesystem::path output_path_;
 
-    Picker input_picker_;
+    wxButton* add_files_{nullptr};
+    wxButton* add_directory_{nullptr};
+    wxButton* remove_selected_{nullptr};
+    wxButton* clear_queue_{nullptr};
+    wxStaticText* queue_count_{nullptr};
     Picker output_picker_;
 
     wxListCtrl* file_list_{nullptr};
-    std::vector<wxString> result_details_;
     wxStaticText* database_status_{nullptr};
     wxButton* database_update_{nullptr};
     wxButton* database_details_{nullptr};
@@ -113,7 +125,14 @@ private:
     static wxGauge* current_progress_bar_;
     wxGauge* total_progress_bar_{nullptr};
 
-    void on_pick_input_path(wxCommandEvent& event);
+    void on_add_files(wxCommandEvent& event);
+    void on_add_directory(wxCommandEvent& event);
+    void on_remove_selected(wxCommandEvent& event);
+    void on_clear_queue(wxCommandEvent& event);
+    void append_inputs(const std::vector<std::filesystem::path>& paths);
+    void inspect_entry(QueueEntry& entry, const TitleDatabase& database);
+    void reset_queue_result(QueueEntry& entry);
+    void refresh_queue_titles();
     void on_pick_output_path(wxCommandEvent& event);
     void on_process_all(wxCommandEvent& event);
     void on_pause_process(wxCommandEvent& event);

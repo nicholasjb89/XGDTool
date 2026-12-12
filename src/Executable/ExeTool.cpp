@@ -152,8 +152,10 @@ void ExeTool::get_xex_cert_from_xex(const std::filesystem::path& in_xex_path)
         throw XGDException(ErrCode::FILE_OPEN, HERE(), in_xex_path.string());
     }
 
-    Xex::Header xex_header;
+    Xex::Header xex_header{};
     in_file.read(reinterpret_cast<char*>(&xex_header), sizeof(Xex::Header));
+    if (!in_file)
+        throw XGDException(ErrCode::FILE_READ, HERE(), "Truncated XEX header");
 
     if (std::memcmp(&xex_header.magic, "XEX2", 4) != 0) 
     {
@@ -191,10 +193,10 @@ void ExeTool::get_xex_cert_from_xex(const std::filesystem::path& in_xex_path)
             {
                 throw XGDException(ErrCode::FILE_READ, HERE(), "Failed to read XEX execution info");
             }
-            break;
+            return;
         }
     }
-    in_file.close();
+    throw XGDException(ErrCode::XEX_INVALID, HERE(), "Missing XEX execution info");
 }
 
 void ExeTool::get_xex_cert_from_reader(ImageReader& image_reader, const std::filesystem::path& node_path) 
@@ -229,7 +231,9 @@ void ExeTool::get_xex_cert_from_reader(ImageReader& image_reader, const std::fil
     exe_offset_ = static_cast<uint64_t>(exe_entry.header.start_sector) * Xiso::SECTOR_SIZE;
     exe_offset_ += image_reader.image_offset();
 
-    Xex::Header xex_header;
+    if (exe_entry.header.file_size < sizeof(Xex::Header))
+        throw XGDException(ErrCode::XEX_INVALID, HERE(), "Truncated XEX header");
+    Xex::Header xex_header{};
     image_reader.read_bytes(exe_offset_, sizeof(Xex::Header), reinterpret_cast<char*>(&xex_header));
 
     if (std::memcmp(&xex_header.magic, "XEX2", 4) != 0) 
@@ -243,7 +247,9 @@ void ExeTool::get_xex_cert_from_reader(ImageReader& image_reader, const std::fil
         EndianUtils::swap_endian(header_count);
     }
 
-    for (uint32_t i = 0; i < header_count; ++i) 
+    if (header_count > (exe_entry.header.file_size - sizeof(Xex::Header)) / 8)
+        throw XGDException(ErrCode::XEX_INVALID, HERE(), "XEX header table exceeds executable");
+    for (uint32_t i = 0; i < header_count; ++i)
     {
         uint32_t key, value;
 
@@ -257,10 +263,13 @@ void ExeTool::get_xex_cert_from_reader(ImageReader& image_reader, const std::fil
 
         if (key == Xex::KeyValue::EXECUTION_INFO) 
         {
+            if (uint64_t(value) + sizeof(Xex::ExecutionInfo) > exe_entry.header.file_size)
+                throw XGDException(ErrCode::XEX_INVALID, HERE(), "XEX execution info exceeds executable");
             image_reader.read_bytes(exe_offset_ + value, sizeof(Xex::ExecutionInfo), reinterpret_cast<char*>(&xex_cert_));
-            break;
+            return;
         }
     }
+    throw XGDException(ErrCode::XEX_INVALID, HERE(), "Missing XEX execution info");
 }
 
 // For use in GoD live header

@@ -101,3 +101,28 @@ Build with ENABLE_GUI=ON separately from the CLI. Manual smoke checks:
 5. Check resizing, control clipping, pause/resume/cancel behavior, and that cancelled batches do not start remaining inputs. Repeat on Windows before release.
 
 The list reports actual output paths after conversion rather than speculative previews. No GUI automation or cross-platform UI verification is claimed.
+
+### Stage 6 extension: conversion queue
+
+Add Files and Add Directory append independently; selecting a parent scans up to
+ten directory levels without following nested symlinks. Each SVOD .data package
+is its own input. Split-image sets and canonical-path duplicates are queued once.
+Remove Selected (supports multiple rows) and Clear All affect the queue only,
+never source files. Process All uses the exact visible queue, in its insertion
+order, with one output directory and the selected settings.
+
+Previews read executable metadata with no network requests: the local database
+provides Xbox 360 titles and valid disc numbers; an XBE certificate provides OG
+Xbox titles. Missing/ambiguous titles show Unknown Game [Title ID]. ZAR preview
+uses its filename without extracting the archive. Invalid inputs show an error
+and do not block other rows. Adding a large tree reads metadata on the UI thread
+with a busy cursor. Double-click for source paths, IDs and conversion results.
+After an explicit database update the queue titles are refreshed.
+
+Manual GUI checks: append two independent game directories, add one again,
+add a parent containing multiple SVOD packages, remove one selected row, and
+verify Process All produces only the remaining outputs. Add a corrupt image
+and verify it is marked invalid and other games still convert. Cancel a picker
+and verify that the existing queue and results remain intact. Clear All must
+leave source and output files unchanged. The CLI synthetic suite also checks
+that nested dashboard packages become separate conversions.

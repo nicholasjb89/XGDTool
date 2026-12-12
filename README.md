@@ -79,6 +79,9 @@ The GUI exposes the same installed database through the Title Database row,
 with Update Database and Details controls. Offline Mode disables network
 lookups and database updates, but retains local naming. The file list shows
 actual output filenames or conversion errors; double-click a row for details.
+Add Files and Add Directory append to the queue; game titles are previewed from
+local metadata before conversion. Remove Selected and Clear All only change the
+queue. Process All converts its entries sequentially.
 
 ### Settings flags
 These arguments can be stacked, though not all output formats will use them, in that case the option is ignored. If any conflicting settings are provided (e.g. full/partial scrub), the last one will be used. 

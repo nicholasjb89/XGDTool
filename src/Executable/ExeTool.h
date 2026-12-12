@@ -37,8 +37,8 @@ private:
 
     uint64_t exe_offset_{0};
     uint64_t cert_offset_{0};
-    Xex::ExecutionInfo xex_cert_;
-    Xbe::Cert xbe_cert_;
+    Xex::ExecutionInfo xex_cert_{};
+    Xbe::Cert xbe_cert_{};
     uint32_t title_id_{0};
 
     void get_xbe_cert_from_xbe(const std::filesystem::path& in_xbe_path);

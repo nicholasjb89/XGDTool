@@ -1,6 +1,8 @@
 #include <chrono>
 #include <algorithm>
 #include "TitleHelper/DatabaseMaintenance.h"
+#include "Utils/EndianUtils.h"
+#include "Utils/StringUtils.h"
 
 #include "GUI/MainFrame.h"
 
@@ -9,6 +11,15 @@ wxString display_path(const std::filesystem::path& path)
 {
     const auto bytes = path.u8string();
     return wxString::FromUTF8(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+std::filesystem::path selected_path(const wxString& value)
+{
+    const auto bytes = value.utf8_str();
+    return std::filesystem::u8path(bytes.data(), bytes.data() + bytes.length());
+}
+wxString display_text(const std::string& value)
+{
+    return wxString::FromUTF8(value.c_str());
 }
 }
 
@@ -119,7 +130,7 @@ void MainFrame::on_process_all(wxCommandEvent& event)
 {
     if (current_status_ != Status::IDLE)
         return;
-    if (input_paths_.empty())
+    if (queue_.empty())
     {
         wxLogMessage("No input files selected");
         return;
@@ -134,7 +145,17 @@ void MainFrame::on_process_all(wxCommandEvent& event)
     input_helper_.reset();
     try
     {
-        input_helper_ = std::make_unique<InputHelper>(input_paths_, output_path_, parse_ui_settings());
+        std::vector<InputHelper::InputInfo> inputs;
+        inputs.reserve(queue_.size());
+        for (auto& entry : queue_)
+        {
+            auto input = entry.input;
+            if (input.discovery_error.empty() && !entry.preview_error.empty())
+                input.discovery_error = entry.preview_error.ToStdString();
+            inputs.push_back(std::move(input));
+            reset_queue_result(entry);
+        }
+        input_helper_ = std::make_unique<InputHelper>(std::move(inputs), output_path_, parse_ui_settings());
     }
     catch (const std::exception& error)
     {
@@ -225,111 +246,222 @@ void MainFrame::on_thread_completed(wxThreadEvent& event)
     input_helper_.reset();
 }
 
-void MainFrame::on_pick_input_path(wxCommandEvent& event)
+void MainFrame::on_add_files(wxCommandEvent&)
 {
-    wxString choices[] = { "Select File(s)", "Select Directory" };
-    int choice = wxGetSingleChoiceIndex("Choose the type of selection:", "Select", 2, choices, this);
-
-    if (choice < 0 || current_status_ != Status::IDLE)
+    if (current_status_ != Status::IDLE)
         return;
-    file_list_->DeleteAllItems();
-    result_details_.clear();
-    input_picker_.field->Clear();
-    input_paths_.clear();
-    input_helper_.reset();
+    wxFileDialog dialog(this, "Add Xbox images", "", "",
+        "Xbox images (*.iso;*.cci;*.cso;*.zar;*.xbe)|*.iso;*.cci;*.cso;*.zar;*.xbe|All files (*.*)|*.*",
+        wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+    if (dialog.ShowModal() != wxID_OK)
+        return;
+    wxArrayString selected;
+    dialog.GetPaths(selected);
+    std::vector<std::filesystem::path> paths;
+    for (const auto& path : selected)
+        paths.push_back(selected_path(path));
+    append_inputs(paths);
+}
 
-    if (choice == 0)
+void MainFrame::on_add_directory(wxCommandEvent&)
+{
+    if (current_status_ != Status::IDLE)
+        return;
+    wxDirDialog dialog(this, "Add game or parent directory", "", wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+    if (dialog.ShowModal() == wxID_OK)
+        append_inputs({selected_path(dialog.GetPath())});
+}
+
+void MainFrame::append_inputs(const std::vector<std::filesystem::path>& paths)
+{
+    wxBusyCursor busy;
+    TitleDatabase database;
+    std::string error;
+    database.load(TitleDatabase::default_path(), error);
+    std::size_t added = 0;
+    for (const auto& path : paths)
     {
-        wxString wildcard = "Xbox image files (*.iso;*.cci;*.cso;*.zar;)|*.iso;*.cci;*.cso;*.zar;|All files (*.*)|*.*";
-        wxFileDialog open_file_dialog(this, "Select file(s)", "", "", wildcard, wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
-
-        if (open_file_dialog.ShowModal() == wxID_OK)
+        for (auto& input : InputHelper::discover_inputs(path))
         {
-            wxArrayString file_paths;
-            open_file_dialog.GetPaths(file_paths);
-
-            for (const auto& file_path : file_paths)
-            {
-                input_picker_.field->AppendText(file_path + "\n"); 
-                input_paths_.push_back(std::filesystem::path(file_path.ToStdString()));
-            }
+            if (std::any_of(queue_.begin(), queue_.end(), [&](const QueueEntry& entry) {
+                    return entry.input.paths == input.paths;
+                }))
+                continue;
+            QueueEntry entry;
+            entry.input = std::move(input);
+            inspect_entry(entry, database);
+            reset_queue_result(entry);
+            queue_.push_back(std::move(entry));
+            ++added;
         }
     }
-    else if (choice == 1)
-    {
-        wxDirDialog open_dir_dialog(this, "Select a directory", "", wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST);
+    populate_file_list();
+    status_field_->SetValue(wxString::Format("Added %llu input(s); duplicate inputs ignored",
+                            static_cast<unsigned long long>(added)));
+}
 
-        if (open_dir_dialog.ShowModal() == wxID_OK)
-        {
-            wxString dir_path = open_dir_dialog.GetPath();
-            input_picker_.field->SetValue(dir_path);
-            input_paths_.push_back(dir_path.ToStdString());
-        }
-    }
-
-    if (input_paths_.empty())
-    {
-        return;
-    }
-
+void MainFrame::inspect_entry(QueueEntry& entry, const TitleDatabase& database)
+{
+    const auto& input = entry.input;
+    const auto& path = input.paths.front();
+    entry.title = display_path(path.stem());
+    entry.preview_error.clear();
+    entry.metadata = "Source:\n";
+    for (const auto& part : input.paths)
+        entry.metadata += display_path(part) + "\n";
     try
     {
-        input_helper_ = std::make_unique<InputHelper>(input_paths_, "", OutputSettings());
+        if (!input.discovery_error.empty())
+            throw std::runtime_error(input.discovery_error);
+
+        std::unique_ptr<ExeTool> exe;
+        // Keep the image reader alive until the executable metadata is read.
+        std::shared_ptr<ImageReader> reader;
+        switch (input.file_type)
+        {
+            case FileType::DIR:
+                for (const auto& file : std::filesystem::directory_iterator(path))
+                {
+                    const auto name = display_path(file.path().filename()).Lower();
+                    if (file.is_regular_file() && (name == "default.xex" || name == "default.xbe"))
+                    {
+                        exe = std::make_unique<ExeTool>(file.path());
+                        break;
+                    }
+                }
+                if (!exe)
+                    throw std::runtime_error("No default executable found");
+                break;
+            case FileType::XBE:
+                exe = std::make_unique<ExeTool>(path);
+                break;
+            case FileType::ZAR:
+            {
+                // ZArchive is not an ImageReader format. Do not extract or
+                // write temporary game files merely to populate the queue.
+                std::unique_ptr<ZArchiveReader> archive(ZArchiveReader::OpenFromFile(path));
+                if (!archive)
+                    throw std::runtime_error("Cannot open ZArchive");
+                entry.metadata += "\nTitle preview unavailable for ZArchive; showing archive filename.";
+                return;
+            }
+            default:
+                reader = ImageReader::create_instance(input.file_type, input.paths);
+                exe = std::make_unique<ExeTool>(*reader, reader->executable_entry().path);
+                break;
+        }
+        const auto id = StringUtils::uint32_to_hex_string(exe->title_id());
+        entry.metadata += "\nTitle ID: " + display_text(id);
+        if (exe->platform() == Platform::X360)
+        {
+            const auto cert = exe->xex_cert();
+            uint32_t media = cert.media_id;
+            EndianUtils::big_32(media);
+            const auto media_id = StringUtils::uint32_to_hex_string(media);
+            entry.metadata += "\nMedia ID: " + display_text(media_id);
+            auto title = database.lookup(id, media_id);
+            entry.title = title ? display_text(*title) : "Unknown Game [" + display_text(id) + "]";
+            if (cert.disc_count > 1 && cert.disc_number > 0 && cert.disc_number <= cert.disc_count)
+            {
+                entry.title += wxString::Format(" (Disc %u)", static_cast<unsigned>(cert.disc_number));
+                entry.metadata += wxString::Format("\nDisc: %u of %u", static_cast<unsigned>(cert.disc_number),
+                                                   static_cast<unsigned>(cert.disc_count));
+            }
+            entry.metadata += title ? "\nTitle source: local database" : "\nTitle source: no unambiguous local match";
+        }
+        else
+        {
+            const auto& cert = exe->xbe_cert();
+            const auto embedded = StringUtils::utf16_to_utf8(std::u16string(cert.title_name, 40));
+            entry.title = embedded.empty() ? "Unknown Game [" + display_text(id) + "]" : display_text(embedded);
+            entry.metadata += "\nMedia ID: not applicable\nTitle source: embedded XBE certificate";
+        }
     }
     catch (const std::exception& error)
     {
-        wxMessageBox(wxString::FromUTF8(error.what()), "Cannot read input", wxOK | wxICON_ERROR, this);
-        return;
+        entry.preview_error = display_text(error.what());
+        entry.metadata += "\n\nInput error: " + entry.preview_error;
     }
+    entry.metadata = "Game: " + entry.title + "\n\n" + entry.metadata;
+}
 
-    if (input_helper_->input_infos().empty())
-    {
-        wxLogMessage("No valid files found in selected input path");
+void MainFrame::reset_queue_result(QueueEntry& entry)
+{
+    entry.result = entry.preview_error.empty() ? wxString("Pending") : wxString("Invalid input");
+    entry.result_details = entry.preview_error.empty() ? wxString("Not processed yet.") : entry.preview_error;
+}
+
+void MainFrame::refresh_queue_titles()
+{
+    wxBusyCursor busy;
+    TitleDatabase database;
+    std::string error;
+    database.load(TitleDatabase::default_path(), error);
+    for (auto& entry : queue_)
+        inspect_entry(entry, database);
+    populate_file_list();
+}
+
+void MainFrame::on_remove_selected(wxCommandEvent&)
+{
+    if (current_status_ != Status::IDLE)
         return;
-    }
+    // Delete backwards so the remaining selected indices stay valid.
+    for (long index = file_list_->GetItemCount(); index-- > 0; )
+        if (file_list_->GetItemState(index, wxLIST_STATE_SELECTED) & wxLIST_STATE_SELECTED)
+            queue_.erase(queue_.begin() + index);
+    populate_file_list();
+}
 
+void MainFrame::on_clear_queue(wxCommandEvent&)
+{
+    if (current_status_ != Status::IDLE)
+        return;
+    queue_.clear();
     populate_file_list();
 }
 
 void MainFrame::populate_file_list()
 {
+    file_list_->Freeze();
     file_list_->DeleteAllItems();
-    result_details_.clear();
-    for (const auto& input_info : input_helper_->input_infos())
+    for (const auto& entry : queue_)
     {
-        long item_index = file_list_->InsertItem(file_list_->GetItemCount(), get_file_type_string(input_info.file_type));
-        file_list_->SetItem(item_index, 1, display_path(input_info.paths.front().filename()));
-        file_list_->SetItem(item_index, 2, "Pending");
-        result_details_.push_back("Not processed yet.");
+        const long index = file_list_->InsertItem(file_list_->GetItemCount(), entry.title);
+        file_list_->SetItem(index, 1, get_file_type_string(entry.input.file_type));
+        file_list_->SetItem(index, 2, entry.result);
     }
+    file_list_->Thaw();
+    queue_count_->SetLabel(wxString::Format("%llu queued", static_cast<unsigned long long>(queue_.size())));
+    update_button_states();
 }
 
 void MainFrame::on_file_result(wxThreadEvent& event)
 {
     const int index = event.GetInt();
-    if (index < 0 || static_cast<size_t>(index) >= result_details_.size())
+    if (index < 0 || static_cast<size_t>(index) >= queue_.size())
         return;
+    auto& entry = queue_[index];
     const auto result = event.GetPayload<InputHelper::ProcessResult>();
-    wxString detail;
     if (!result.error.empty())
     {
-        detail = wxString::FromUTF8(result.error.c_str());
-        file_list_->SetItem(index, 2, "Failed: " + detail);
+        entry.result_details = display_text(result.error);
+        entry.result = "Failed: " + entry.result_details;
     }
     else
     {
-        detail = "Created:\n";
+        entry.result_details = "Created:\n";
         wxString names;
         for (const auto& path : result.outputs)
         {
             if (!names.empty())
                 names += "; ";
             names += display_path(path.filename());
-            detail += display_path(path) + "\n";
+            entry.result_details += display_path(path) + "\n";
         }
-        file_list_->SetItem(index, 2, names.empty() ? wxString("Completed") : names);
+        entry.result = names.empty() ? wxString("Completed") : names;
     }
-    result_details_[index] = detail;
+    file_list_->SetItem(index, 2, entry.result);
 }
 
 void MainFrame::refresh_database_status()
@@ -394,7 +526,10 @@ void MainFrame::on_database_completed(wxThreadEvent& event)
     update_button_states();
     const auto error = event.GetPayload<std::string>();
     if (error.empty())
+    {
+        refresh_queue_titles();
         status_field_->SetValue("Database updated: " + database_status_->GetLabel());
+    }
     else
     {
         status_field_->SetValue("Database update failed");
@@ -411,7 +546,7 @@ void MainFrame::on_pick_output_path(wxCommandEvent& event)
         wxString dir_path = open_dir_dialog.GetPath();
         output_picker_.field->Clear();
         output_picker_.field->SetValue(dir_path);
-        output_path_ = std::filesystem::path(dir_path.ToStdString());
+        output_path_ = selected_path(dir_path);
     }
 }
 
@@ -488,7 +623,7 @@ std::string MainFrame::get_file_type_string(FileType type)
         case FileType::ISO:
             return "ISO";
         case FileType::GoD:
-            return "GoD";
+            return "SVOD/GoD";
         case FileType::CCI:
             return "CCI";
         case FileType::CSO:
@@ -552,13 +687,16 @@ void MainFrame::update_button_states()
 
     process_buttons_.pause->SetLabel(!paused ? "Pause" : "Resume");
 
-    process_buttons_.process->Enable(!processing);
+    process_buttons_.process->Enable(!processing && !queue_.empty());
     process_buttons_.pause->Enable(convertible);
     process_buttons_.cancel->Enable(convertible);
     database_update_->Enable(!processing && !out_settings_cbs_.offline_mode->GetValue());
     database_details_->Enable(!processing);
     
-    input_picker_.button->Enable(!processing);
+    add_files_->Enable(!processing);
+    add_directory_->Enable(!processing);
+    remove_selected_->Enable(!processing && file_list_->GetSelectedItemCount() > 0);
+    clear_queue_->Enable(!processing && !queue_.empty());
     output_picker_.button->Enable(!processing);
 
     out_format_rbs_.iso->Enable(!processing);

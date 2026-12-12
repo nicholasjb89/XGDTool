@@ -17,7 +17,7 @@ void MainFrame::create_frame()
     fg_sizer->AddGrowableCol(1, 1); 
     fg_sizer->AddGrowableRow(3, 1);
 
-    wxStaticText* input_label = new wxStaticText(panel, wxID_ANY, "Input Path:");
+    wxStaticText* input_label = new wxStaticText(panel, wxID_ANY, "Queue:");
     fg_sizer->Add(input_label, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_RIGHT);
     fg_sizer->Add(create_input_picker_box(panel), 1, wxEXPAND);
 
@@ -31,16 +31,22 @@ void MainFrame::create_frame()
     wxStaticText* file_list_label = new wxStaticText(panel, wxID_ANY, "File List:");
     fg_sizer->Add(file_list_label, 2, wxALIGN_TOP | wxALIGN_RIGHT);
 
-    file_list_ = new wxListCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
-    file_list_->InsertColumn(0, "Format", wxLIST_FORMAT_LEFT, 60);
-    file_list_->InsertColumn(1, "Input", wxLIST_FORMAT_LEFT, 185);
-    file_list_->InsertColumn(2, "Output / Result", wxLIST_FORMAT_LEFT, 330);
+    file_list_ = new wxListCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT);
+    file_list_->InsertColumn(0, "Game title", wxLIST_FORMAT_LEFT, 245);
+    file_list_->InsertColumn(1, "Format", wxLIST_FORMAT_LEFT, 85);
+    file_list_->InsertColumn(2, "Output / Result", wxLIST_FORMAT_LEFT, 300);
     file_list_->SetMinSize(wxSize(-1, 120));
-    file_list_->SetToolTip("Double-click a row to view its full output path or error");
+    file_list_->SetToolTip("Double-click for source path, IDs, and conversion result");
+    file_list_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { update_button_states(); });
+    file_list_->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { update_button_states(); });
     file_list_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
         const auto index = event.GetIndex();
-        if (index >= 0 && static_cast<size_t>(index) < result_details_.size())
-            wxMessageBox(result_details_[index], "Conversion result", wxOK | wxICON_INFORMATION, this);
+        if (index >= 0 && static_cast<size_t>(index) < queue_.size())
+        {
+            const auto& entry = queue_[index];
+            wxMessageBox(entry.metadata + "\n\nResult:\n" + entry.result_details,
+                         entry.title, wxOK | wxICON_INFORMATION, this);
+        }
     });
 
     fg_sizer->Add(file_list_, 1, wxEXPAND);
@@ -126,19 +132,24 @@ wxBoxSizer* MainFrame::create_database_box(wxPanel* panel)
 
 wxBoxSizer* MainFrame::create_input_picker_box(wxPanel* panel)
 {
-    wxBoxSizer* input_sizer = new wxBoxSizer(wxHORIZONTAL);
-    input_picker_.field = new wxTextCtrl(panel, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
-    input_picker_.field->SetBackgroundColour(wxColour(250, 250, 250));
-
-    input_sizer->Add(input_picker_.field, 1, wxEXPAND);
-
-    input_picker_.button = new wxButton(panel, wxID_ANY, "Browse");
-    input_picker_.button->SetToolTip("Select the input file or directory to process");
-    input_picker_.button->Bind(wxEVT_BUTTON, &MainFrame::on_pick_input_path, this);
-
-    input_sizer->Add(input_picker_.button, 0, wxLEFT, 5);
-
-    return input_sizer;
+    auto* sizer = new wxBoxSizer(wxVERTICAL);
+    auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+    add_files_ = new wxButton(panel, wxID_ANY, "Add Files");
+    add_directory_ = new wxButton(panel, wxID_ANY, "Add Directory");
+    remove_selected_ = new wxButton(panel, wxID_ANY, "Remove Selected");
+    clear_queue_ = new wxButton(panel, wxID_ANY, "Clear All");
+    add_files_->Bind(wxEVT_BUTTON, &MainFrame::on_add_files, this);
+    add_directory_->Bind(wxEVT_BUTTON, &MainFrame::on_add_directory, this);
+    remove_selected_->Bind(wxEVT_BUTTON, &MainFrame::on_remove_selected, this);
+    clear_queue_->Bind(wxEVT_BUTTON, &MainFrame::on_clear_queue, this);
+    buttons->Add(add_files_, 0, wxRIGHT, 4);
+    buttons->Add(add_directory_, 0, wxRIGHT, 4);
+    buttons->Add(remove_selected_, 0, wxRIGHT, 4);
+    buttons->Add(clear_queue_, 0);
+    sizer->Add(buttons, 0, wxEXPAND);
+    queue_count_ = new wxStaticText(panel, wxID_ANY, "0 queued");
+    sizer->Add(queue_count_, 0, wxTOP, 4);
+    return sizer;
 }
 
 wxBoxSizer* MainFrame::create_output_picker_box(wxPanel* panel)
