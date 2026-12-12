@@ -488,6 +488,29 @@ def main():
                     assert not list(dest.iterdir()), list(dest.iterdir())
         print("PASS: directory cycles, links, truncated headers and names rejected across traversal modes", flush=True)
 
+        mixed = root / "rc4-mixed"
+        mixed.mkdir()
+        bad = mixed / "a-invalid"
+        fixture(bad, True, False)
+        with (bad / "package.data" / "Data0000").open("r+b") as fp:
+            fp.seek(0x2000+20)
+            fp.write(struct.pack("<I", 0xFFFFFFFF))
+        fixture(mixed / "m-skipped", True, False, disc=2, discs=2)
+        expected_good = fixture(mixed / "z-good", True, False)
+        dest = root / "rc4-mixed-output"
+        dest.mkdir()
+        existing = dest / "Batch Game (Disc 2).iso"
+        existing.write_bytes(b"existing output")
+        log = run(binary, "--xiso", "--offline", mixed, dest, env=env,
+                  fail="Filesystem extent out of bounds")
+        assert "Converted: 1" in log and "Skipped: 1" in log and "Failed: 1" in log, log
+        assert existing.read_bytes() == b"existing output"
+        assert manifest(dest / "Batch Game.iso") == (expected_good, {"assets"})
+        assert len(list(dest.iterdir())) == 2
+        log = run(binary, "--xiso", "--offline", mixed / "z-good", dest, env=env)
+        assert "Converted: 0" in log and "Skipped: 1" in log and "Failed: 0" in log, log
+        print("PASS: CLI exit status and continued processing after individual failure", flush=True)
+
         source = root / "bad"
         fixture(source, True, False)
         part = source / "package.data" / "Data0000"
