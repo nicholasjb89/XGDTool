@@ -32,11 +32,14 @@ void MainFrame::create_frame()
     fg_sizer->Add(file_list_label, 2, wxALIGN_TOP | wxALIGN_RIGHT);
 
     file_list_ = new wxListCtrl(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT);
+    file_list_->EnableCheckBoxes(true);
+    file_list_->Bind(wxEVT_LIST_ITEM_CHECKED, &MainFrame::on_queue_check, this);
+    file_list_->Bind(wxEVT_LIST_ITEM_UNCHECKED, &MainFrame::on_queue_check, this);
     file_list_->InsertColumn(0, "Game title", wxLIST_FORMAT_LEFT, 245);
     file_list_->InsertColumn(1, "Format", wxLIST_FORMAT_LEFT, 85);
     file_list_->InsertColumn(2, "Output / Result", wxLIST_FORMAT_LEFT, 300);
     file_list_->SetMinSize(wxSize(-1, 120));
-    file_list_->SetToolTip("Double-click for source path, IDs, and conversion result");
+    file_list_->SetToolTip("Check games to process or export. Double-click for source path, IDs, and conversion result.");
     file_list_->Bind(wxEVT_LIST_ITEM_SELECTED, [this](wxListEvent&) { update_button_states(); });
     file_list_->Bind(wxEVT_LIST_ITEM_DESELECTED, [this](wxListEvent&) { update_button_states(); });
     file_list_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
@@ -148,11 +151,17 @@ wxBoxSizer* MainFrame::create_input_picker_box(wxPanel* panel)
     buttons->Add(clear_queue_, 0);
     sizer->Add(buttons, 0, wxEXPAND);
     auto* export_row = new wxBoxSizer(wxHORIZONTAL);
-    queue_count_ = new wxStaticText(panel, wxID_ANY, "0 queued");
+    queue_count_ = new wxStaticText(panel, wxID_ANY, "0 of 0 checked");
+    check_all_ = new wxButton(panel, wxID_ANY, "Check All");
+    uncheck_all_ = new wxButton(panel, wxID_ANY, "Uncheck All");
+    check_all_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { set_all_checked(true); });
+    uncheck_all_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { set_all_checked(false); });
     export_game_list_ = new wxButton(panel, wxID_ANY, "Export Game List");
-    export_game_list_->SetToolTip("Save source paths, game metadata and actual conversion results to CSV");
+    export_game_list_->SetToolTip("Export checked games: source paths, game metadata and actual conversion results");
     export_game_list_->Bind(wxEVT_BUTTON, &MainFrame::on_export_game_list, this);
     export_row->Add(queue_count_, 1, wxALIGN_CENTER_VERTICAL);
+    export_row->Add(check_all_, 0, wxRIGHT, 4);
+    export_row->Add(uncheck_all_, 0, wxRIGHT, 4);
     export_row->Add(export_game_list_, 0);
     sizer->Add(export_row, 0, wxEXPAND | wxTOP, 4);
     return sizer;
@@ -179,11 +188,11 @@ wxBoxSizer* MainFrame::create_process_buttons_box(wxPanel* panel)
 {
     wxBoxSizer* buttons_sizer = new wxBoxSizer(wxVERTICAL);
 
-    process_buttons_.process = new wxButton(panel, wxID_ANY, "Process All", wxDefaultPosition, wxDefaultSize);
+    process_buttons_.process = new wxButton(panel, wxID_ANY, "Process Checked", wxDefaultPosition, wxDefaultSize);
     process_buttons_.pause = new wxButton(panel, wxID_ANY, "Pause", wxDefaultPosition, wxDefaultSize);
     process_buttons_.cancel = new wxButton(panel, wxID_ANY, "Cancel", wxDefaultPosition, wxDefaultSize);
 
-    process_buttons_.process->SetToolTip("Process all files in the File List");
+    process_buttons_.process->SetToolTip("Process only checked games in the File List");
     process_buttons_.process->Bind(wxEVT_BUTTON, &MainFrame::on_process_all, this);
 
     process_buttons_.pause->SetToolTip("Pause processing of files");

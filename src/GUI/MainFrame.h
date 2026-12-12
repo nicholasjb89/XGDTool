@@ -105,8 +105,11 @@ private:
         std::string disc_count;
         std::filesystem::path output_path;
         std::string export_status;
+        bool enabled{true};
     };
     std::vector<QueueEntry> queue_;
+    std::vector<std::size_t> active_rows_; // Immutable until the worker joins.
+    bool rebuilding_file_list_{false};
     std::filesystem::path output_path_;
 
     wxButton* add_files_{nullptr};
@@ -114,6 +117,8 @@ private:
     wxButton* remove_selected_{nullptr};
     wxButton* clear_queue_{nullptr};
     wxButton* export_game_list_{nullptr};
+    wxButton* check_all_{nullptr};
+    wxButton* uncheck_all_{nullptr};
     wxStaticText* queue_count_{nullptr};
     Picker output_picker_;
 
@@ -140,6 +145,9 @@ private:
     void on_remove_selected(wxCommandEvent& event);
     void on_clear_queue(wxCommandEvent& event);
     void on_export_game_list(wxCommandEvent& event);
+    void on_queue_check(wxListEvent& event);
+    void set_all_checked(bool checked);
+    void update_queue_count();
     void append_inputs(const std::vector<std::filesystem::path>& paths);
     void inspect_entry(QueueEntry& entry, const TitleDatabase& database);
     void reset_queue_result(QueueEntry& entry);

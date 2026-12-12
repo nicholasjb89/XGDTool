@@ -8,6 +8,7 @@
 
 #include "GUI/MainFrame.h"
 #include "GUI/GameListCsv.h"
+#include "GUI/QueueSelection.h"
 #include <fstream>
 
 namespace {
@@ -152,9 +153,10 @@ void MainFrame::on_process_all(wxCommandEvent& event)
 {
     if (current_status_ != Status::IDLE)
         return;
-    if (queue_.empty())
+    const auto selected_rows = QueueSelection::checked_rows(queue_);
+    if (selected_rows.empty())
     {
-        wxLogMessage("No input files selected");
+        wxLogMessage("No checked input files");
         return;
     }
 
@@ -168,16 +170,19 @@ void MainFrame::on_process_all(wxCommandEvent& event)
     try
     {
         std::vector<InputHelper::InputInfo> inputs;
-        inputs.reserve(queue_.size());
-        for (auto& entry : queue_)
+        inputs.reserve(selected_rows.size());
+        for (const auto index : selected_rows)
         {
+            const auto& entry = queue_[index];
             auto input = entry.input;
             if (input.discovery_error.empty() && !entry.preview_error.empty())
                 input.discovery_error = entry.preview_error.ToStdString();
             inputs.push_back(std::move(input));
-            reset_queue_result(entry);
         }
         input_helper_ = std::make_unique<InputHelper>(std::move(inputs), output_path_, parse_ui_settings());
+        active_rows_ = selected_rows;
+        for (const auto index : active_rows_)
+            reset_queue_result(queue_[index]);
     }
     catch (const std::exception& error)
     {
@@ -208,6 +213,8 @@ void MainFrame::on_process_all(wxCommandEvent& event)
     }
     catch (const std::exception& error)
     {
+        input_helper_.reset();
+        active_rows_.clear();
         current_status_ = Status::IDLE;
         update_button_states();
         status_field_->SetValue("Could not start conversion");
@@ -230,7 +237,7 @@ void MainFrame::process_files()
             auto result = input_helper_->process_single(input_info);
             const bool cancelled = result.cancelled;
             auto* result_event = new wxThreadEvent(wxEVT_FILE_RESULT);
-            result_event->SetInt(static_cast<int>(progress));
+            result_event->SetInt(static_cast<int>(active_rows_.at(progress)));
             result_event->SetPayload(result);
             wxQueueEvent(this, result_event);
             ++progress;
@@ -271,6 +278,7 @@ void MainFrame::on_thread_completed(wxThreadEvent& event)
     const bool cancelled = cancellation_requested && (remaining || counts.cancelled);
     const auto error = event.GetPayload<std::string>();
     input_helper_.reset();
+    active_rows_.clear();
 
     if (closing_)
     {
@@ -496,10 +504,13 @@ void MainFrame::on_clear_queue(wxCommandEvent&)
 
 void MainFrame::on_export_game_list(wxCommandEvent&)
 {
-    if (current_status_ != Status::IDLE || closing_ || queue_.empty())
+    if (current_status_ != Status::IDLE || closing_)
+        return;
+    const auto selected_rows = QueueSelection::checked_rows(queue_);
+    if (selected_rows.empty())
         return;
 
-    wxFileDialog dialog(this, "Export game list", display_path(output_path_),
+    wxFileDialog dialog(this, "Export checked games", display_path(output_path_),
                         "game_list.csv", "CSV files (*.csv)|*.csv",
                         wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
     if (dialog.ShowModal() != wxID_OK)
@@ -516,8 +527,9 @@ void MainFrame::on_export_game_list(wxCommandEvent&)
         if (!out)
             throw std::runtime_error("Cannot open game list for writing");
         GameListCsv::write_row(out, GameListCsv::header());
-        for (const auto& entry : queue_)
+        for (const auto index : selected_rows)
         {
+            const auto& entry = queue_[index];
             const auto& sources = entry.input.paths;
             GameListCsv::write_row(out, {
                 csv_text(entry.title), entry.title_id, entry.media_id,
@@ -533,7 +545,7 @@ void MainFrame::on_export_game_list(wxCommandEvent&)
         if (!out)
             throw std::runtime_error("Failed to finish writing game list");
         status_field_->SetValue(wxString::Format("Exported %llu game(s): ",
-            static_cast<unsigned long long>(queue_.size())) + display_path(path));
+            static_cast<unsigned long long>(selected_rows.size())) + display_path(path));
     }
     catch (const std::exception& e)
     {
@@ -541,8 +553,43 @@ void MainFrame::on_export_game_list(wxCommandEvent&)
     }
 }
 
+void MainFrame::on_queue_check(wxListEvent& event)
+{
+    if (rebuilding_file_list_ || current_status_ != Status::IDLE || closing_)
+        return;
+    const auto index = event.GetIndex();
+    if (index < 0 || static_cast<std::size_t>(index) >= queue_.size())
+        return;
+    queue_[index].enabled = file_list_->IsItemChecked(index);
+    update_queue_count();
+    update_button_states();
+}
+
+void MainFrame::set_all_checked(bool checked)
+{
+    if (current_status_ != Status::IDLE || closing_)
+        return;
+    for (auto& entry : queue_)
+        entry.enabled = checked;
+    rebuilding_file_list_ = true;
+    for (long i = 0; i < file_list_->GetItemCount(); ++i)
+        file_list_->CheckItem(i, checked);
+    rebuilding_file_list_ = false;
+    update_queue_count();
+    update_button_states();
+}
+
+void MainFrame::update_queue_count()
+{
+    const auto checked = QueueSelection::checked_rows(queue_).size();
+    queue_count_->SetLabel(wxString::Format("%llu of %llu checked",
+        static_cast<unsigned long long>(checked),
+        static_cast<unsigned long long>(queue_.size())));
+}
+
 void MainFrame::populate_file_list()
 {
+    rebuilding_file_list_ = true;
     file_list_->Freeze();
     file_list_->DeleteAllItems();
     for (const auto& entry : queue_)
@@ -550,9 +597,11 @@ void MainFrame::populate_file_list()
         const long index = file_list_->InsertItem(file_list_->GetItemCount(), entry.title);
         file_list_->SetItem(index, 1, get_file_type_string(entry.input.file_type));
         file_list_->SetItem(index, 2, entry.result);
+        file_list_->CheckItem(index, entry.enabled);
     }
     file_list_->Thaw();
-    queue_count_->SetLabel(wxString::Format("%llu queued", static_cast<unsigned long long>(queue_.size())));
+    rebuilding_file_list_ = false;
+    update_queue_count();
     update_button_states();
 }
 
@@ -846,7 +895,8 @@ void MainFrame::update_button_states()
 
     process_buttons_.pause->SetLabel(!paused ? "Pause" : "Resume");
 
-    process_buttons_.process->Enable(!processing && !queue_.empty());
+    const auto checked_count = QueueSelection::checked_rows(queue_).size();
+    process_buttons_.process->Enable(!processing && checked_count != 0);
     process_buttons_.pause->Enable(convertible);
     process_buttons_.cancel->Enable(convertible);
     database_update_->Enable(!processing && !out_settings_cbs_.offline_mode->GetValue());
@@ -856,7 +906,10 @@ void MainFrame::update_button_states()
     add_directory_->Enable(!processing);
     remove_selected_->Enable(!processing && file_list_->GetSelectedItemCount() > 0);
     clear_queue_->Enable(!processing && !queue_.empty());
-    export_game_list_->Enable(!processing && !queue_.empty());
+    export_game_list_->Enable(!processing && checked_count != 0);
+    check_all_->Enable(!processing && checked_count < queue_.size());
+    uncheck_all_->Enable(!processing && checked_count != 0);
+    file_list_->Enable(!processing);
     output_picker_.button->Enable(!processing);
 
     out_format_rbs_.iso->Enable(!processing);
