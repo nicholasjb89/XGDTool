@@ -189,14 +189,14 @@ std::string ascii_lower(std::string value)
     return value;
 }
 
-bool occupied(const std::filesystem::path& path, bool split_family)
+std::filesystem::path occupied_path(const std::filesystem::path& path, bool split_family)
 {
     namespace fs = std::filesystem;
     if (fs::exists(fs::symlink_status(path)))
-        return true;
+        return path;
     const auto parent = path.parent_path();
     if (!fs::exists(parent))
-        return false;
+        return {};
     const auto name = ascii_lower(path_utf8(path.filename()));
     const auto prefix = ascii_lower(path_utf8(path.stem())) + ".";
     const auto extension = ascii_lower(path_utf8(path.extension()));
@@ -204,7 +204,7 @@ bool occupied(const std::filesystem::path& path, bool split_family)
     {
         const auto other = ascii_lower(path_utf8(entry.path().filename()));
         if (other == name)
-            return true;
+            return entry.path();
         // Writers may first create title.1.iso/cci/cso and rename it.
         // Reserve all numbered variants, including zero-padded ones.
         if (split_family && other.size() > prefix.size() + extension.size() &&
@@ -215,18 +215,23 @@ bool occupied(const std::filesystem::path& path, bool split_family)
                 other.size() - prefix.size() - extension.size());
             if (std::all_of(number.begin(), number.end(),
                             [](char c) { return c >= '0' && c <= '9'; }))
-                return true;
+                return entry.path();
         }
     }
-    return false;
+    return {};
 }
 } // namespace
 
-void InputHelper::require_unused_output(const std::filesystem::path& path, bool split_family)
+void InputHelper::require_unused_output(const std::filesystem::path& path, bool split_family,
+                                        bool skip_existing)
 {
-    if (occupied(path, split_family))
-        throw XGDException(ErrCode::FS_EXISTS, HERE(),
-                           "Output already exists; refusing to overwrite: " + path.string());
+    const auto existing = occupied_path(path, split_family);
+    if (existing.empty())
+        return;
+    if (skip_existing)
+        throw ExistingOutput{existing};
+    throw XGDException(ErrCode::FS_EXISTS, HERE(),
+                       "Output already exists; refusing to overwrite: " + existing.string());
 }
 
 std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& out_directory, TitleHelper& title_helper)
@@ -270,16 +275,7 @@ std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& 
     }
     const bool split_family = output_settings_.file_type == FileType::ISO ||
         output_settings_.file_type == FileType::CCI || output_settings_.file_type == FileType::CSO;
-    if (output_settings_.file_type == FileType::ISO &&
-        title_helper.platform() == Platform::X360 && occupied(out_path, true))
-    {
-        // A second release may share the same display title. Try one
-        // deterministic release-specific name, then refuse further collisions.
-        const auto alternate = path_utf8(out_path.stem()) + title_helper.release_suffix() +
-            path_utf8(out_path.extension());
-        out_path = out_path.parent_path() / std::filesystem::u8path(alternate);
-    }
-    require_unused_output(out_path, split_family);
+    require_unused_output(out_path, split_family, true);
     return out_path;
 }
 

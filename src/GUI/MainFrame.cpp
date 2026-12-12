@@ -228,13 +228,18 @@ void MainFrame::on_thread_completed(wxThreadEvent& event)
     }
 
     const bool cancelled = current_status_ == Status::CANCELED;
-    const bool failed = !input_helper_->failed_inputs().empty();
-    if (cancelled)
-        status_field_->SetValue("Processing cancelled");
-    else if (failed)
-        status_field_->SetValue("Completed with errors (double-click a result for details)");
-    else
-        status_field_->SetValue("Processing complete");
+    const auto counts = input_helper_->summary();
+    const bool failed = counts.failed != 0;
+    const auto remaining = input_helper_->input_infos().size() -
+        counts.converted - counts.skipped - counts.failed;
+    wxString message = cancelled ? "Cancelled" : "Complete";
+    message += wxString::Format(" | Converted: %llu | Skipped: %llu | Failed: %llu",
+        static_cast<unsigned long long>(counts.converted),
+        static_cast<unsigned long long>(counts.skipped),
+        static_cast<unsigned long long>(counts.failed));
+    if (remaining)
+        message += wxString::Format(" | Remaining: %llu", static_cast<unsigned long long>(remaining));
+    status_field_->SetValue(message);
 
     current_status_ = Status::IDLE;
     update_button_states();
@@ -451,7 +456,12 @@ void MainFrame::on_file_result(wxThreadEvent& event)
         return;
     auto& entry = queue_[index];
     const auto result = event.GetPayload<InputHelper::ProcessResult>();
-    if (!result.error.empty())
+    if (!result.skipped_output.empty())
+    {
+        entry.result = "Skipped - already exists";
+        entry.result_details = "Existing output (not modified):\n" + display_path(result.skipped_output);
+    }
+    else if (!result.error.empty())
     {
         entry.result_details = display_text(result.error);
         entry.result = "Failed: " + entry.result_details;
@@ -467,7 +477,7 @@ void MainFrame::on_file_result(wxThreadEvent& event)
             names += display_path(path.filename());
             entry.result_details += display_path(path) + "\n";
         }
-        entry.result = names.empty() ? wxString("Completed") : names;
+        entry.result = names.empty() ? wxString("Completed") : "Created: " + names;
     }
     file_list_->SetItem(index, 2, entry.result);
 }

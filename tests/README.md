@@ -46,12 +46,13 @@ complete output file integrity after local naming.
 
 Stage 3 writes Xbox 360 XISOs directly into the chosen output directory.
 Unknown titles use their eight-digit Title ID; valid multi-disc metadata adds
-a (Disc N) suffix. Existing Xbox 360 ISO or numbered split names cause one
-release-specific alternate name to be tried; if that is occupied, conversion
-is refused. Other formats retain their existing layout and refuse occupied
-output paths, including split-family names where applicable. This preflight
-protects ordinary sequential conversions, not concurrent external writers.
-Tests exercise disc numbering, different media IDs, existing file preservation,
+a (Disc N) suffix. The Stage 6 extension supersedes alternate release names:
+existing primary output paths (including numbered split-image names) are
+skipped, without automatic suffixes or overwriting. Other formats retain
+their existing layouts. Auxiliary-file and temporary-directory conflicts
+remain errors. This preflight protects ordinary sequential conversions,
+not concurrent external writers. Existence is not an integrity check.
+Tests exercise disc numbering, same-name releases, existing file preservation,
 case-insensitive split collisions, Windows reserved names and UTF-8 truncation.
 
 The metadata fixture also exercises fragment discovery under a parent directory
@@ -97,7 +98,7 @@ Build with ENABLE_GUI=ON separately from the CLI. Manual smoke checks:
 1. Launch with the installed index: the Title Database row shows the count; Details shows the path and status. With an isolated empty XDG_DATA_HOME (or LOCALAPPDATA), it shows missing/invalid without preventing conversion.
 2. Update Database downloads through the shared validated updater; the UI remains responsive and competing processing controls are disabled until completion. Check success, and test an unavailable network/proxy while retaining the prior database.
 3. Enable Offline Mode: update is disabled; both XISO and Xenia presets still use the local index. Convert a known SVOD into a fresh output directory and check the actual flat filename in Output / Result. Double-click the row to see the full path.
-4. Convert the same input until both output names exist: the next conversion reports an actual collision error, and double-clicking the row shows its details. Check that previous files are unchanged.
+4. Convert the same input again: it reports Skipped - already exists, not a failure. Double-click the row for the existing path. Verify that the prior file is unchanged and no suffix-named image is created. Add a new game and rerun to verify a mixed converted/skipped summary.
 5. Check resizing, control clipping, pause/resume/cancel behavior, and that cancelled batches do not start remaining inputs. Repeat on Windows before release.
 
 The list reports actual output paths after conversion rather than speculative previews. No GUI automation or cross-platform UI verification is claimed.

@@ -57,6 +57,7 @@ void InputHelper::add_input(const std::filesystem::path& in_path)
 void InputHelper::process_all() 
 {
     failed_inputs_.clear();
+    summary_ = {};
 
     for (auto& input_info : input_infos_) 
     {
@@ -99,10 +100,19 @@ InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
             XGDLog() << "Successfully created: " << out_paths.front().string() + ((out_paths.size() > 1) ? (" and " + out_paths.back().string()) : "") << "\n";
         }
         result.outputs = std::move(out_paths);
-    } 
+        ++summary_.converted;
+    }
+    catch (const ExistingOutput& existing)
+    {
+        result.skipped_output = existing.path;
+        reset_processor();
+        ++summary_.skipped;
+        XGDLog() << "Skipped - already exists: " << existing.path.string() << "\n";
+    }
     catch (const XGDException& e) 
     {
         result.error = e.what();
+        ++summary_.failed;
         reset_processor();
         failed_inputs_.insert(failed_inputs_.end(), input_info.paths.begin(), input_info.paths.end());
         XGDLog(Error) << e.what() << "\n";
@@ -110,6 +120,7 @@ InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
     catch (const std::exception& e) 
     {
         result.error = e.what();
+        ++summary_.failed;
         reset_processor();
         failed_inputs_.insert(failed_inputs_.end(), input_info.paths.begin(), input_info.paths.end());
         XGDLog(Error) << e.what() << "\n";
@@ -146,7 +157,19 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
             break;
     }
 
-    std::filesystem::path out_path = get_output_path(output_directory_, *title_helper);
+    std::filesystem::path out_path;
+    try
+    {
+        out_path = get_output_path(output_directory_, *title_helper);
+    }
+    catch (const ExistingOutput&)
+    {
+        // ZAR inputs may have needed temporary extraction to identify
+        // the title. Remove only our own staging directory on a skip.
+        if (!temp_path.empty())
+            std::filesystem::remove_all(temp_path);
+        throw;
+    }
 
     if (output_settings_.attach_xbe && title_helper->platform() == Platform::OGX)
         require_unused_output(out_path.parent_path() / "default.xbe");
@@ -199,7 +222,7 @@ std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& inpu
     else if (input_info.file_type == FileType::ZAR)
     {
         const auto out_path = output_directory_ / input_info.paths.front().stem();
-        require_unused_output(out_path);
+        require_unused_output(out_path, false, true);
         zar_extractor_ = std::make_unique<ZARExtractor>(input_info.paths.front());
         zar_extractor_->extract(out_path);
         reset_processor();

@@ -81,7 +81,12 @@ lookups and database updates, but retains local naming. The file list shows
 actual output filenames or conversion errors; double-click a row for details.
 Add Files and Add Directory append to the queue; game titles are previewed from
 local metadata before conversion. Remove Selected and Clear All only change the
-queue. Process All converts its entries sequentially.
+queue. Process All converts its entries sequentially. Existing primary output
+paths and numbered split images are skipped, not overwritten or given alternate
+names. Both CLI and GUI report converted, skipped and failed counts. Skipping
+is based on destination existence, not an integrity check; different releases
+with identical destination names also skip. Move an existing file out of the
+destination if a fresh conversion is required.
 
 ### Settings flags
 These arguments can be stacked, though not all output formats will use them, in that case the option is ignored. If any conflicting settings are provided (e.g. full/partial scrub), the last one will be used. 

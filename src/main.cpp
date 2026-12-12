@@ -130,7 +130,11 @@ int main(int argc, char** argv)
         XGDLog(Error) << "Failed to process input: " << failed_input.string() << "\n";
     }
 
-    XGDLog() << "Finished processing input files" << XGDLog::Endl;
+    const auto counts = input_helper.summary();
+    XGDLog() << "Finished processing input files\n"
+             << (output_settings.file_type == FileType::LIST ? "Listed: " : "Converted: ")
+             << counts.converted << "\nSkipped: " << counts.skipped
+             << "\nFailed: " << counts.failed << "\n";
 
     return 0;
 }

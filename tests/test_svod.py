@@ -181,22 +181,27 @@ def main():
         original.write_bytes(b"do not overwrite")
         release = root / "different-release"
         expected_release = fixture(release, True, False, media_id=0xABCDEF01)
-        run(binary, "--xiso", "--offline", release, out, env=env)
-        alternate = out / "Synthetic Game [12345678-ABCDEF01].iso"
-        assert manifest(alternate) == (expected_release, {"assets"})
-        assert original.read_bytes() == b"do not overwrite"
-        digest = hashlib.sha256(alternate.read_bytes()).digest()
-        run(binary, "--xiso", "--offline", release, out, env=env, fail="Output already exists")
-        assert hashlib.sha256(alternate.read_bytes()).digest() == digest
+        before = {p.name: hashlib.sha256(p.read_bytes()).digest() for p in out.iterdir()}
+        log = run(binary, "--xiso", "--offline", release, out, env=env)
+        assert "Skipped - already exists:" in log and "Skipped: 1" in log and "Failed: 0" in log, log
+        assert "Converted: 0" in log, log
+        assert {p.name: hashlib.sha256(p.read_bytes()).digest() for p in out.iterdir()} == before
         assert original.read_bytes() == b"do not overwrite"
 
         split_out = root / "split-conflict"
         split_out.mkdir()
         split = split_out / "synthetic game.01.ISO"
         split.write_bytes(b"split sentinel")
-        run(binary, "--xiso", "--offline", release, split_out, env=env)
+        log = run(binary, "--xiso", "--offline", release, split_out, env=env)
+        assert "Skipped - already exists:" in log and split.name in log, log
+        assert "Skipped: 1" in log and "Failed: 0" in log, log
+        assert list(split_out.iterdir()) == [split]
         assert split.read_bytes() == b"split sentinel"
-        assert manifest(split_out / alternate.name) == (expected_release, {"assets"})
+
+        # Repeat an existing real converted output and verify its payload.
+        log = run(binary, "--xiso", "--offline", root / "disc-2", out, env=env)
+        assert "Converted: 0" in log and "Skipped: 1" in log, log
+        assert manifest(out / "Synthetic Game (Disc 2).iso") == (expected_disc, {"assets"})
 
         for tid, filename in [(0x12345679, "_CON.txt"), (0x12345680, "é" * 18),
                               (0x12345681, "12345681")]:
@@ -204,7 +209,7 @@ def main():
             expected_item = fixture(item, True, False, title_id=tid)
             run(binary, "--xiso", "--offline", item, out, env=env)
             assert manifest(out / (filename + ".iso")) == (expected_item, {"assets"})
-        print("PASS: disc numbering, release collisions, split-family protection, reserved names, UTF-8 and fallback", flush=True)
+        print("PASS: disc numbering, existing-output skips, split-family protection, reserved names, UTF-8 and fallback", flush=True)
 
         # A loopback-only proxy rejects HTTPS CONNECT. No public server is
         # needed to exercise the real transport failure and offline presets.
@@ -301,7 +306,17 @@ def main():
         single_out.mkdir()
         run(binary, "--xiso", "--offline", str(title / "one.data") + "/", single_out, env=env)
         assert manifest(single_out / "Batch Game (Disc 1).iso") == (expected_one, {"assets"})
-        print("PASS: recursive batch discovery separates dashboard packages", flush=True)
+        # Re-run the batch with only one destination present: exactly one
+        # creation and one skip, with no suffix-named duplicate.
+        existing = batch_out / "Batch Game (Disc 1).iso"
+        before = hashlib.sha256(existing.read_bytes()).digest()
+        (batch_out / "Batch Game (Disc 2).iso").unlink()
+        log = run(binary, "--xiso", "--offline", batch, batch_out, env=env)
+        assert "Converted: 1" in log and "Skipped: 1" in log and "Failed: 0" in log, log
+        assert hashlib.sha256(existing.read_bytes()).digest() == before
+        assert manifest(batch_out / "Batch Game (Disc 2).iso") == (expected_two, {"assets"})
+        assert len(list(batch_out.iterdir())) == 2
+        print("PASS: recursive batch discovery separates dashboard packages; mixed create/skip summary", flush=True)
 
         source = root / "bad"
         fixture(source, True, False)
