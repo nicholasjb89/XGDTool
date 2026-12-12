@@ -1,4 +1,6 @@
-cmake_minimum_required(VERSION 3.11)
+cmake_minimum_required(VERSION 3.15)
+
+option(ENABLE_GUI "Enable GUI" ON)
 
 if (WIN32)
     set(VCPKG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/vcpkg)
@@ -9,10 +11,8 @@ endif()
 
 project(XGDTool)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
-
-option(ENABLE_GUI "Enable GUI" ON)  # Set to OFF for CLI only
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build (Debug or Release)" FORCE)
@@ -32,8 +32,6 @@ elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     set(CMAKE_EXE_LINKER_FLAGS_RELEASE "-flto")
     set(CMAKE_SHARED_LINKER_FLAGS_RELEASE "-flto")
     set(CMAKE_MODULE_LINKER_FLAGS_RELEASE "-flto")
-elseif(UNIX)
-    set(CMAKE_CXX_STANDARD_LIBRARIES "-L/usr/lib/x86_64-linux-gnu/ -lstdc++")
 endif()
 
 
@@ -107,7 +105,7 @@ if (ENABLE_GUI)
     if (WIN32)
         add_executable(${PROJECT_NAME} WIN32 ${SRC} resources/resource.rc)
     elseif(UNIX)
-        add_executable(${PROJECT_NAME} ${SRC} resources/resource.rc)
+        add_executable(${PROJECT_NAME} ${SRC})
     endif()
 
 else()
@@ -121,20 +119,22 @@ if (WIN32)
     find_package(lz4 CONFIG REQUIRED)
     find_package(zstd CONFIG REQUIRED)
     find_package(nlohmann_json CONFIG REQUIRED)
-    find_package(CLI11 CONFIG REQUIRED)
+    if(NOT ENABLE_GUI)
+        find_package(CLI11 CONFIG REQUIRED)
+        target_link_libraries(${PROJECT_NAME} PRIVATE CLI11::CLI11)
+    endif()
     find_package(OpenSSL CONFIG REQUIRED)
     find_package(CURL REQUIRED)
-    find_package(wxWidgets CONFIG REQUIRED)
+    if(ENABLE_GUI)
+        find_package(wxWidgets CONFIG REQUIRED)
+        target_link_libraries(${PROJECT_NAME} PRIVATE wx::core wx::base)
+    endif()
 
     target_link_libraries(${PROJECT_NAME} PRIVATE
         zarchive
 
-        wx::core 
-        wx::base
-
         lz4::lz4
         zstd::libzstd
-        CLI11::CLI11
         nlohmann_json::nlohmann_json
         OpenSSL::SSL 
         OpenSSL::Crypto
@@ -158,14 +158,33 @@ elseif(UNIX)
     file(MAKE_DIRECTORY ${JSON_DIR})
     file(MAKE_DIRECTORY ${CLI11_DIR})
 
-    if(NOT EXISTS ${JSON_HPP_PATH})
-        message(STATUS "Downloading json.hpp")
-        file(DOWNLOAD ${JSON_HPP_URL} ${JSON_HPP_PATH})
-    endif()
+    # Publish downloaded headers only after a successful HTTPS transfer.
+    function(fetch_header url destination)
+        if(EXISTS "${destination}")
+            file(SIZE "${destination}" header_size)
+            if(header_size GREATER 0)
+                return()
+            endif()
+        endif()
+        message(STATUS "Downloading ${url}")
+        file(DOWNLOAD "${url}" "${destination}.tmp"
+            TLS_VERIFY ON TIMEOUT 120 STATUS download_status)
+        list(GET download_status 0 status_code)
+        if(NOT status_code EQUAL 0)
+            file(REMOVE "${destination}.tmp")
+            message(FATAL_ERROR "Header download failed: ${download_status}")
+        endif()
+        file(SIZE "${destination}.tmp" header_size)
+        if(header_size EQUAL 0)
+            file(REMOVE "${destination}.tmp")
+            message(FATAL_ERROR "Downloaded an empty header: ${url}")
+        endif()
+        file(RENAME "${destination}.tmp" "${destination}")
+    endfunction()
 
-    if(NOT EXISTS ${CLI11_HEADER})
-        message(STATUS "Downloading CLI11.hpp")
-        file(DOWNLOAD ${CLI11_URL} ${CLI11_HEADER})
+    fetch_header("${JSON_HPP_URL}" "${JSON_HPP_PATH}")
+    if(NOT ENABLE_GUI)
+        fetch_header("${CLI11_URL}" "${CLI11_HEADER}")
     endif()
 
     find_package(PkgConfig REQUIRED)
@@ -175,7 +194,11 @@ elseif(UNIX)
     pkg_check_modules(ZSTD REQUIRED libzstd)
     find_package(OpenSSL REQUIRED)
     find_package(CURL REQUIRED)
-    find_package(wxWidgets REQUIRED COMPONENTS core base)
+    if(ENABLE_GUI)
+        find_package(wxWidgets REQUIRED COMPONENTS core base)
+        include(${wxWidgets_USE_FILE})
+        target_link_libraries(${PROJECT_NAME} PRIVATE ${wxWidgets_LIBRARIES})
+    endif()
 
     include_directories(
         ${CMAKE_SOURCE_DIR}/external
@@ -183,7 +206,6 @@ elseif(UNIX)
         ${ZSTD_INCLUDE_DIRS} 
         ${OPENSSL_INCLUDE_DIR} 
         ${CURL_INCLUDE_DIRS} 
-        ${wxWidgets_INCLUDE_DIRS}
     )
 
     link_directories(
@@ -191,22 +213,6 @@ elseif(UNIX)
         ${ZSTD_LIBRARY_DIRS} 
         ${OPENSSL_LIBRARIES} 
         ${CURL_LIBRARIES} 
-        ${wxWidgets_LIBRARY_DIRS}
-    )
-
-    execute_process(
-        COMMAND wx-config --cxxflags
-        OUTPUT_VARIABLE wxWidgets_CXX_FLAGS
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-    )
-
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${wxWidgets_CXX_FLAGS} -Wno-ambiguous-reversed-operator")
-    include_directories(SYSTEM ${wxWidgets_INCLUDE_DIRS})
-
-    execute_process(
-        COMMAND wx-config --libs
-        OUTPUT_VARIABLE wxWidgets_LIBS
-        OUTPUT_STRIP_TRAILING_WHITESPACE
     )
 
     target_link_libraries(${PROJECT_NAME} PRIVATE 
@@ -215,7 +221,6 @@ elseif(UNIX)
         ${ZSTD_LIBRARIES} 
         ${OPENSSL_LIBRARIES} 
         ${CURL_LIBRARIES} 
-        ${wxWidgets_LIBS}
     )
 
 else()

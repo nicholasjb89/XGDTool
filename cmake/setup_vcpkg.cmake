@@ -1,18 +1,25 @@
-set(VCPKG_DIR ${CMAKE_CURRENT_SOURCE_DIR}/external/vcpkg)
+# Use the pinned vcpkg submodule; do not modify global VS integration.
+set(VCPKG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/vcpkg")
 
-function(bootstrap_vcpkg)
-    message(STATUS "Bootstrapping vcpkg on Windows...")
-    execute_process(COMMAND ${VCPKG_DIR}/bootstrap-vcpkg.bat WORKING_DIRECTORY ${VCPKG_DIR})
+function(run_vcpkg)
+    execute_process(COMMAND ${ARGV}
+        WORKING_DIRECTORY "${VCPKG_DIR}"
+        RESULT_VARIABLE status)
+    if(NOT status STREQUAL "0")
+        message(FATAL_ERROR "vcpkg command failed (${status}): ${ARGV}")
+    endif()
 endfunction()
 
-bootstrap_vcpkg()
+if(NOT EXISTS "${VCPKG_DIR}/vcpkg.exe")
+    message(STATUS "Bootstrapping vcpkg on Windows...")
+    run_vcpkg(cmd /c bootstrap-vcpkg.bat -disableMetrics)
+endif()
 
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg integrate install)
-
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg install lz4:x64-windows-static)
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg install nlohmann-json:x64-windows-static)
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg install cli11:x64-windows-static)
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg install zstd:x64-windows-static)
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg install openssl:x64-windows-static)
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg install curl:x64-windows-static)
-execute_process(COMMAND ${VCPKG_DIR}/vcpkg install wxwidgets:x64-windows-static)
+set(packages lz4:x64-windows-static nlohmann-json:x64-windows-static
+    zstd:x64-windows-static openssl:x64-windows-static curl:x64-windows-static)
+if(ENABLE_GUI)
+    list(APPEND packages wxwidgets:x64-windows-static)
+else()
+    list(APPEND packages cli11:x64-windows-static)
+endif()
+run_vcpkg("${VCPKG_DIR}/vcpkg.exe" install ${packages} --disable-metrics)

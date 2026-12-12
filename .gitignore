@@ -1,7 +1,17 @@
-.vscode
-.ignore
-build
-src/Executable/AttachXbe.h
-external/CLI
-external/nlohmann
-.idea
+# Local development and generated build files
+/.vscode/
+/.idea/
+/.ignore
+/build/
+/build-*/
+/cmake-build-*/
+/out/
+/CMakeCache.txt
+/CMakeFiles/
+/src/Executable/AttachXbe.h
+/external/CLI/
+/external/nlohmann/
+__pycache__/
+*.py[cod]
+/XGDTool_Output/
+.xgd-stage-*/
