@@ -488,6 +488,35 @@ def main():
                     assert not list(dest.iterdir()), list(dest.iterdir())
         print("PASS: directory cycles, links, truncated headers and names rejected across traversal modes", flush=True)
 
+        # Exercise names rejected by the common extraction policy.
+        def replace_sibling_name(src, name):
+            with (src / "package.data" / "Data0000").open("r+b") as fp:
+                fp.seek(8192 + 40*S + 128 + 13)
+                fp.write(bytes([len(name)]) + name)
+
+        for i, name in enumerate([b"assets/extra.bin", b"file:stream",
+                                   b"NuL.txt", b"trailing.", b"ASSETS"]):
+            src = root / f"unsafe-name-{i}"
+            fixture(src, True, False)
+            replace_sibling_name(src, name)
+            dest = root / f"unsafe-extract-{i}"
+            dest.mkdir()
+            error = "Extraction path collision" if name == b"ASSETS" else "Unsafe extraction path"
+            run(binary, "--extract", "--offline", src, dest, env=env, fail=error)
+            assert not list(dest.iterdir()), list(dest.iterdir())
+
+        src = root / "safe-dotted-name"
+        expected_safe = fixture(src, True, False)
+        replace_sibling_name(src, b"release..notes")
+        expected_safe["release..notes"] = expected_safe.pop("assetsLib.dll")
+        dest = root / "safe-dotted-output"
+        dest.mkdir()
+        run(binary, "--extract", "--offline", src, dest, env=env)
+        for name, (size, digest) in expected_safe.items():
+            data = (dest / "Batch Game" / name).read_bytes()
+            assert len(data) == size and hashlib.sha256(data).hexdigest() == digest
+        print("PASS: unsafe extraction paths rejected and safe dotted names preserved", flush=True)
+
         mixed = root / "rc4-mixed"
         mixed.mkdir()
         bad = mixed / "a-invalid"
