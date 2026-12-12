@@ -5,7 +5,7 @@
 #include <filesystem>
 #include <vector>
 #include <memory>
-#include <atomic>
+#include "InputHelper/ProcessingControl.h"
 
 #include "ImageReader/ImageReader.h"
 #include "TitleHelper/TitleHelper.h"
@@ -22,13 +22,8 @@ public:
 
     virtual std::vector<std::filesystem::path> convert(const std::filesystem::path& out_filepath) = 0;
 
-    void cancel_processing() { write_cancel_flag_ = true; }
-    void pause_processing() { write_pause_flag_ = true; }
-    void resume_processing() { write_pause_flag_ = false; }
 
 protected:
-    std::atomic<bool> write_cancel_flag_{false};
-    std::atomic<bool> write_pause_flag_{false};
 
     void check_status_flags();
     Xiso::DirectoryEntry::Header get_directory_entry_header(const AvlTree::Node& node);

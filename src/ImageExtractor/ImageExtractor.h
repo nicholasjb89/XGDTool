@@ -3,7 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <atomic>
+#include "InputHelper/ProcessingControl.h"
 
 #include "SplitFStream/SplitFStream.h"
 
@@ -19,13 +19,8 @@ public:
     ~ImageExtractor() = default;
 
     void extract(const std::filesystem::path& out_dir_path);
-    void cancel_processing() { write_cancel_flag_ = true; }
-    void pause_processing() { write_pause_flag_ = true; }
-    void resume_processing() { write_pause_flag_ = false; }
 
 private:
-    std::atomic<bool> write_cancel_flag_{false};
-    std::atomic<bool> write_pause_flag_{false};
 
     ImageReader& image_reader_;  
     TitleHelper& title_helper_;

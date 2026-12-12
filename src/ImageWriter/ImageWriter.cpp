@@ -144,13 +144,5 @@ uint32_t ImageWriter::num_sectors(const uint64_t num_bytes)
 
 void ImageWriter::check_status_flags()
 {
-    if (write_cancel_flag_) 
-    {
-        throw XGDException(ErrCode::CANCELLED, HERE(), "Processing cancelled");
-    }
-
-    while (write_pause_flag_) 
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    }
+    ProcessingControl::check_current();
 }

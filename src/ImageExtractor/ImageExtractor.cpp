@@ -31,8 +31,9 @@ void ImageExtractor::extract(const std::filesystem::path& out_dir_path)
 
     XGDLog() << "Extracting image" << XGDLog::Endl;
 
-    for (auto& dir_entry : dir_entries) 
+    for (auto& dir_entry : dir_entries)
     {
+        check_status_flags();
         if (!StringUtils::safe_string(dir_entry.filename)) 
         {
             XGDLog(Error) << "Filename contains potentially dangerous characters.\nSkipping: " << dir_entry.filename << "\n";
@@ -197,15 +198,7 @@ void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entr
         throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
-void ImageExtractor::check_status_flags() 
+void ImageExtractor::check_status_flags()
 {
-    if (write_cancel_flag_) 
-    {
-        throw XGDException(ErrCode::CANCELLED, HERE(), "Processing cancelled");
-    }
-
-    while (write_pause_flag_) 
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    }
+    ProcessingControl::check_current();
 }

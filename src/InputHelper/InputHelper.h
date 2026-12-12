@@ -9,6 +9,7 @@
 #include "XGD.h"
 #include "TitleHelper/TitleHelper.h"
 #include "InputHelper/Types.h"
+#include "InputHelper/ProcessingControl.h"
 #include "ZARExtractor/ZARExtractor.h"
 #include "ImageWriter/ImageWriter.h"
 #include "ImageExtractor/ImageExtractor.h"    
@@ -37,12 +38,14 @@ public:
         std::vector<std::filesystem::path> outputs;
         std::string error;
         std::filesystem::path skipped_output;
+        bool cancelled{false};
     };
 
     struct BatchSummary {
         std::size_t converted{0};
         std::size_t skipped{0};
         std::size_t failed{0};
+        std::size_t cancelled{0};
     };
     const BatchSummary& summary() const { return summary_; }
 
@@ -51,6 +54,7 @@ public:
     void cancel_processing();
     void pause_processing();
     void resume_processing();
+    bool cancellation_requested() const { return control_.cancelled(); }
 
     //Return failed input paths after processing or canceling
     const std::vector<std::filesystem::path>& failed_inputs() { return failed_inputs_; }; 
@@ -66,10 +70,7 @@ private:
         std::filesystem::path path;
     };
 
-    // Instances stored here so cancel flag can be set asynchrnously
-    std::unique_ptr<ImageWriter> image_writer_{nullptr};
-    std::unique_ptr<ImageExtractor> image_extractor_{nullptr};
-    std::unique_ptr<ZARExtractor> zar_extractor_{nullptr};
+    ProcessingControl control_;
 
     std::vector<std::filesystem::path> create_image(InputInfo& input_info);
     std::vector<std::filesystem::path> create_dir(const InputInfo& input_info);
@@ -87,7 +88,6 @@ private:
     std::filesystem::path get_output_path(const std::filesystem::path& out_directory, TitleHelper& title_helper);
     void require_unused_output(const std::filesystem::path& path, bool split_family = false,
                                bool skip_existing = false);
-    void reset_processor();
 };
 
 #endif // _INPUT_HELPER_H_

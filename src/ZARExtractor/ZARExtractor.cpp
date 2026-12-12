@@ -31,6 +31,7 @@ void ZARExtractor::calculate_total_recursive(ZArchiveReader* reader, std::string
 
     for (uint32_t i = 0; i < dir_entry_count; ++i)
     {
+        check_status_flags();
         ZArchiveReader::DirEntry dir_entry;
         
         if (!reader->GetDirEntry(dir_handle, i, dir_entry))
@@ -87,6 +88,7 @@ bool ZARExtractor::extract_recursive(ZArchiveReader* reader, std::string src_pat
 
     for (uint32_t i = 0; i < dir_entry_count; ++i)
     {
+        check_status_flags();
         ZArchiveReader::DirEntry dir_entry;
         
         if (!reader->GetDirEntry(dir_handle, i, dir_entry))
@@ -172,13 +174,5 @@ bool ZARExtractor::extract_file(ZArchiveReader* reader, std::string_view src_pat
 
 void ZARExtractor::check_status_flags()
 {
-    if (write_cancel_flag_)
-    {
-        throw XGDException(ErrCode::CANCELLED, HERE(), "Extraction cancelled");
-    }
-
-    while (write_pause_flag_)
-    {
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
+    ProcessingControl::check_current();
 }

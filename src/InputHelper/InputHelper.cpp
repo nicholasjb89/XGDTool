@@ -62,15 +62,18 @@ void InputHelper::process_all()
 
     for (auto& input_info : input_infos_) 
     {
-        process_single(input_info);
+        if (control_.cancelled() || process_single(input_info).cancelled)
+            break;
     }
 }
 
 InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
 {
     ProcessResult result;
-    try 
+    ProcessingControl::Scope scope(control_);
+    try
     {
+        control_.checkpoint();
         XGDLog() << "Processing: " << input_info.paths.front().string() + ((input_info.paths.size() > 1) ? (" and " + input_info.paths.back().string()) : "") << "\n";
         
         if (!input_info.discovery_error.empty())
@@ -103,10 +106,16 @@ InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
         result.outputs = std::move(out_paths);
         ++summary_.converted;
     }
+    catch (const ProcessingCancelled& e)
+    {
+        result.cancelled = true;
+        result.error = e.what();
+        ++summary_.cancelled;
+        XGDLog() << "Processing cancelled\n";
+    }
     catch (const ExistingOutput& existing)
     {
         result.skipped_output = existing.path;
-        reset_processor();
         ++summary_.skipped;
         XGDLog() << "Skipped - already exists: " << existing.path.string() << "\n";
     }
@@ -114,7 +123,6 @@ InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
     {
         result.error = e.what();
         ++summary_.failed;
-        reset_processor();
         failed_inputs_.insert(failed_inputs_.end(), input_info.paths.begin(), input_info.paths.end());
         XGDLog(Error) << e.what() << "\n";
     }
@@ -122,7 +130,6 @@ InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
     {
         result.error = e.what();
         ++summary_.failed;
-        reset_processor();
         failed_inputs_.insert(failed_inputs_.end(), input_info.paths.begin(), input_info.paths.end());
         XGDLog(Error) << e.what() << "\n";
     }
@@ -137,9 +144,9 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
         source_stage = std::make_unique<OutputStage>(output_directory_);
         const auto temp_path = source_stage->root() / "_temp";
         std::filesystem::create_directory(temp_path);
-        zar_extractor_ = std::make_unique<ZARExtractor>(input_info.paths.front());
-        zar_extractor_->extract(temp_path);
-        reset_processor();
+        ZARExtractor extractor(input_info.paths.front());
+        extractor.extract(temp_path);
+        control_.checkpoint();
         input_info.paths = {temp_path};
         input_info.file_type = FileType::DIR;
     }
@@ -162,6 +169,7 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
             break;
     }
 
+    control_.checkpoint();
     const auto out_path = get_output_path(output_directory_, *title_helper);
     const bool attach = output_settings_.attach_xbe && title_helper->platform() == Platform::OGX;
     if (attach)
@@ -181,21 +189,25 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
     if (image_reader)
         image_reader->directory_entries();
 
+    control_.checkpoint();
     OutputStage stage(out_path.parent_path());
     const auto staged_path = stage.root() / out_path.filename();
 
+    std::unique_ptr<ImageWriter> writer;
     switch (input_info.file_type) 
     {
         case FileType::DIR:
-            image_writer_ = ImageWriter::create_instance(input_info.paths.front(), *title_helper, output_settings_);
+            writer = ImageWriter::create_instance(input_info.paths.front(), *title_helper, output_settings_);
             break;
         default:
-            image_writer_ = ImageWriter::create_instance(image_reader, *title_helper, output_settings_);
+            writer = ImageWriter::create_instance(image_reader, *title_helper, output_settings_);
             break;
     }
 
-    auto staged_outputs = image_writer_->convert(staged_path);
-    reset_processor();
+    control_.checkpoint();
+    auto staged_outputs = writer->convert(staged_path);
+    writer.reset(); // Join compression workers before staging is published.
+    control_.checkpoint();
 
     if (attach)
     {
@@ -210,6 +222,7 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
     require_unused_output(out_path, split, true);
     for (const auto& destination : stage.destinations(staged_outputs))
         require_unused_output(destination);
+    control_.checkpoint();
     return stage.publish(staged_outputs);
 }
 
@@ -227,12 +240,14 @@ std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& inpu
     {
         const auto out_path = output_directory_ / input_info.paths.front().stem();
         require_unused_output(out_path, false, true);
+        control_.checkpoint();
         OutputStage stage(out_path.parent_path());
         const auto staged_path = stage.root() / out_path.filename();
-        zar_extractor_ = std::make_unique<ZARExtractor>(input_info.paths.front());
-        zar_extractor_->extract(staged_path);
-        reset_processor();
+        ZARExtractor extractor(input_info.paths.front());
+        control_.checkpoint();
+        extractor.extract(staged_path);
         require_unused_output(out_path, false, true);
+        control_.checkpoint();
         return stage.publish({staged_path});
     }
 
@@ -242,12 +257,14 @@ std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& inpu
 
     std::filesystem::path out_path = get_output_path(output_directory_, title_helper);
 
+    control_.checkpoint();
     OutputStage stage(out_path.parent_path());
     const auto staged_path = stage.root() / out_path.filename();
-    image_extractor_ = std::make_unique<ImageExtractor>(*image_reader, title_helper, output_settings_.allowed_media_patch, output_settings_.rename_xbe);
-    image_extractor_->extract(staged_path);
-    reset_processor();
+    ImageExtractor extractor(*image_reader, title_helper, output_settings_.allowed_media_patch, output_settings_.rename_xbe);
+    control_.checkpoint();
+    extractor.extract(staged_path);
     require_unused_output(out_path, false, true);
+    control_.checkpoint();
     return stage.publish({staged_path});
 }
 
@@ -269,11 +286,14 @@ std::vector<std::filesystem::path> InputHelper::create_attach_xbe(const InputInf
 
     std::filesystem::path out_path = get_output_path(input_info.paths.front().parent_path(), title_helper);
 
+    control_.checkpoint();
     OutputStage stage(out_path.parent_path());
     const auto staged_path = stage.root() / out_path.filename();
     AttachXbeTool attach_xbe_tool(title_helper);
+    control_.checkpoint();
     attach_xbe_tool.generate_attach_xbe(staged_path);
     require_unused_output(out_path, false, true);
+    control_.checkpoint();
     return stage.publish({staged_path});
 }
 
@@ -306,66 +326,17 @@ void InputHelper::list_files(const InputInfo& input_info)
     }
 }
 
-void InputHelper::cancel_processing() 
+void InputHelper::cancel_processing()
 {
-    if (image_writer_) 
-    {
-        image_writer_->cancel_processing();
-    }
-    if (image_extractor_) 
-    {
-        image_extractor_->cancel_processing();
-    }
-    if (zar_extractor_) 
-    {
-        zar_extractor_->cancel_processing();
-    }
+    control_.cancel();
 }
 
-void InputHelper::pause_processing() 
+void InputHelper::pause_processing()
 {
-    if (image_writer_) 
-    {
-        image_writer_->pause_processing();
-    }
-    if (image_extractor_) 
-    {
-        image_extractor_->pause_processing();
-    }
-    if (zar_extractor_) 
-    {
-        zar_extractor_->pause_processing();
-    }
+    control_.pause();
 }
 
-void InputHelper::resume_processing() 
+void InputHelper::resume_processing()
 {
-    if (image_writer_) 
-    {
-        image_writer_->resume_processing();
-    }
-    if (image_extractor_) 
-    {
-        image_extractor_->resume_processing();
-    }
-    if (zar_extractor_) 
-    {
-        zar_extractor_->resume_processing();
-    }
-}
-
-void InputHelper::reset_processor() 
-{
-    if (image_writer_) 
-    {
-        image_writer_.reset();
-    }
-    if (image_extractor_) 
-    {
-        image_extractor_.reset();
-    }
-    if (zar_extractor_) 
-    {
-        zar_extractor_.reset();
-    }
+    control_.resume();
 }
