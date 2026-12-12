@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <memory>
 #include "TitleHelper/UnityResponse.h"
+#include "TitleHelper/DatabaseMaintenance.h"
 
 #include <curl/curl.h>
 #include <nlohmann/json.hpp>
@@ -17,65 +18,8 @@
 #endif
 
 namespace {
-constexpr size_t max_metadata_bytes = 32 * 1024 * 1024;
+constexpr size_t max_metadata_bytes = TitleDatabase::max_bytes;
 constexpr size_t max_icon_bytes = 1024 * 1024;
-
-struct DownloadBuffer {
-    std::string data;
-    size_t limit;
-};
-
-size_t append_response(char* contents, size_t size, size_t count, void* user)
-{
-    auto& buffer = *static_cast<DownloadBuffer*>(user);
-    if (size && count > (buffer.limit - buffer.data.size()) / size)
-        return 0;
-    const size_t bytes = size * count;
-    try {
-        buffer.data.append(contents, bytes);
-        return bytes;
-    } catch (...) {
-        // Never unwind a C++ exception through libcurl.
-        return 0;
-    }
-}
-
-bool download_metadata(const std::string& url, size_t limit, std::string& response)
-{
-    response.clear();
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl)
-        return false;
-    DownloadBuffer buffer{{}, limit};
-    curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl.get(), CURLOPT_MAXREDIRS, 5L);
-    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT_MS, 3000L);
-    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, 10000L);
-    curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl.get(), CURLOPT_FAILONERROR, 1L);
-    // Keep HTTPS on redirects too; leave certificate verification enabled.
-#if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS_STR, "https");
-    curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS_STR, "https");
-#else
-    curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
-    curl_easy_setopt(curl.get(), CURLOPT_REDIR_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
-#endif
-    curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, append_response);
-    curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &buffer);
-    const auto result = curl_easy_perform(curl.get());
-    long status = 0;
-    curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
-    if (result != CURLE_OK || status < 200 || status >= 300 || buffer.data.empty())
-    {
-        XGDLog(Debug) << "Optional metadata download failed: " << curl_easy_strerror(result)
-                      << " (HTTP " << status << ")\n";
-        return false;
-    }
-    response.swap(buffer.data);
-    return true;
-}
 } // namespace
 
 TitleHelper::TitleHelper(std::shared_ptr<ImageReader> image_reader, bool offline_mode) 
@@ -204,7 +148,7 @@ void TitleHelper::initialize_offline(ExeTool& exe_tool)
 bool TitleHelper::set_ogx_titles_online(ExeTool& exe_tool) 
 {
     std::string json_string;
-    if (!download_metadata(REPACK_LIST_URL, max_metadata_bytes, json_string))
+    if (!MetadataDownload::download(REPACK_LIST_URL, max_metadata_bytes, json_string))
         return false;
     const auto json = nlohmann::json::parse(json_string, nullptr, false);
     if (!json.is_array())
@@ -430,7 +374,7 @@ const std::vector<char>& TitleHelper::title_icon()
 std::string TitleHelper::unity_get_title_name(uint32_t title_id)
 {
     std::string response;
-    if (!download_metadata(UNITY_URL_PREFIX + StringUtils::uint32_to_hex_string(title_id),
+    if (!MetadataDownload::download(UNITY_URL_PREFIX + StringUtils::uint32_to_hex_string(title_id),
                            max_metadata_bytes, response))
         return {};
     uint32_t media_id = xex_cert_.media_id;
@@ -441,7 +385,7 @@ std::string TitleHelper::unity_get_title_name(uint32_t title_id)
 bool TitleHelper::unity_get_title_icon(uint32_t title_id, std::vector<char>& icon_data)
 {
     std::string response;
-    if (!download_metadata("https://xboxunity.net/Resources/Lib/Icon.php?tid=" +
+    if (!MetadataDownload::download("https://xboxunity.net/Resources/Lib/Icon.php?tid=" +
                            StringUtils::uint32_to_hex_string(title_id), max_icon_bytes, response))
         return false;
     const std::string png_signature("\x89PNG\r\n\x1a\n", 8);

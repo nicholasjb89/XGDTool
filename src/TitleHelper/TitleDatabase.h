@@ -11,6 +11,11 @@
 class TitleDatabase {
 public:
     static std::filesystem::path default_path();
+    static constexpr std::size_t max_bytes = 32 * 1024 * 1024;
+    // Validate a staged replacement before installing it.
+    static bool install_json(const std::filesystem::path& path,
+                             const std::string& content,
+                             std::size_t& records, std::string& error);
 
     // A failed reload leaves the previous valid index intact.
     bool load(const std::filesystem::path& path, std::string& error);

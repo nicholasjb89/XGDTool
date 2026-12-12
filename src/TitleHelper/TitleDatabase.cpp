@@ -1,6 +1,8 @@
 #include "TitleHelper/TitleDatabase.h"
 
 #include <algorithm>
+#include <chrono>
+#include <system_error>
 #include <cstdlib>
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -78,10 +80,9 @@ bool TitleDatabase::load(const std::filesystem::path& path, std::string& error)
         if (path.empty())
             throw std::runtime_error("No local database path available");
         // Reject accidentally supplied disc images and unreasonably large indexes.
-        constexpr std::uintmax_t max_size = 32 * 1024 * 1024;
         if (!std::filesystem::is_regular_file(path))
             throw std::runtime_error("Local database file not found");
-        if (std::filesystem::file_size(path) > max_size)
+        if (std::filesystem::file_size(path) > max_bytes)
             throw std::runtime_error("Local database exceeds 32 MiB");
         std::ifstream input(path, std::ios::binary);
         if (!input)
@@ -111,6 +112,69 @@ bool TitleDatabase::load(const std::filesystem::path& path, std::string& error)
         if (parsed.empty())
             throw std::runtime_error("Local database contains no valid title records");
         records_.swap(parsed);
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
+bool TitleDatabase::install_json(const std::filesystem::path& path,
+                                 const std::string& content,
+                                 std::size_t& records, std::string& error)
+{
+    namespace fs = std::filesystem;
+    records = 0;
+    error.clear();
+    try {
+        if (path.empty() || path.filename().empty())
+            throw std::runtime_error("No local database path available");
+        if (content.empty() || content.size() > max_bytes)
+            throw std::runtime_error("Database download is empty or exceeds 32 MiB");
+        const auto destination = fs::absolute(path);
+        const auto parent = destination.parent_path();
+        fs::create_directories(parent);
+        const auto status = fs::symlink_status(destination);
+        if (fs::exists(status) && !fs::is_regular_file(status))
+            throw std::runtime_error("Database destination is not a regular file");
+
+        // Exclusively create staging beside the destination on the same filesystem.
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        struct Staging {
+            fs::path path;
+            ~Staging() {
+                if (!path.empty()) {
+                    std::error_code ec;
+                    fs::remove_all(path, ec);
+                }
+            }
+        } staging;
+        for (unsigned attempt = 0; attempt < 100; ++attempt) {
+            const auto candidate = parent / (".xgd-db-" + std::to_string(stamp) +
+                                              "-" + std::to_string(attempt));
+            if (fs::create_directory(candidate)) {
+                staging.path = candidate;
+                break;
+            }
+        }
+        if (staging.path.empty())
+            throw std::runtime_error("Cannot create database staging directory");
+        const auto staged = staging.path / "games.json";
+        {
+            std::ofstream output(staged, std::ios::binary | std::ios::trunc);
+            if (!output)
+                throw std::runtime_error("Cannot open staged database for writing");
+            output.write(content.data(), static_cast<std::streamsize>(content.size()));
+            output.close();
+            if (!output)
+                throw std::runtime_error("Cannot finish writing staged database");
+        }
+        TitleDatabase validated;
+        if (!validated.load(staged, error))
+            return false;
+        // Do not remove the old file first, even if rename fails.
+        fs::rename(staged, destination);
+        records = validated.size();
         return true;
     } catch (const std::exception& e) {
         error = e.what();

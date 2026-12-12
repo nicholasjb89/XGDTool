@@ -1,6 +1,7 @@
 #include "TitleHelper/TitleDatabase.h"
 
 #include <fstream>
+#include <iterator>
 #include <iostream>
 #include <stdexcept>
 
@@ -72,6 +73,31 @@ int main(int argc, char** argv)
         require(db.size() == 5, "Missing reload destroyed valid data");
         TitleDatabase empty;
         require(!empty.load(missing, error) && !empty.lookup("44444444"), "Missing initial database failed");
+        const auto installed = dir / "installed" / "games.json";
+        std::size_t records = 0;
+        const std::string old_json = R"([{"id":"12345678","title":"Old title"}])";
+        const std::string new_json = R"([{"id":"12345678","title":"New title"},{"id":"87654321","title":"Other"}])";
+        require(TitleDatabase::install_json(installed, old_json, records, error) && records == 1,
+                "Initial installation failed");
+        for (const auto* invalid : {"", "<html>error</html>", "[]", "{}"}) {
+            require(!TitleDatabase::install_json(installed, invalid, records, error) &&
+                    records == 0 && !error.empty(), "Invalid replacement accepted");
+            std::ifstream preserved(installed, std::ios::binary);
+            require(std::string(std::istreambuf_iterator<char>(preserved), std::istreambuf_iterator<char>()) == old_json,
+                    "Failed replacement modified installed bytes");
+        }
+        require(TitleDatabase::install_json(installed, new_json, records, error) && records == 2,
+                "Valid replacement failed");
+        TitleDatabase replacement;
+        require(replacement.load(installed, error) && replacement.lookup("12345678") == "New title",
+                "Replacement did not load");
+        const auto blocked = dir / "blocked";
+        fs::create_directories(blocked);
+        require(!TitleDatabase::install_json(blocked, new_json, records, error) &&
+                fs::is_directory(blocked), "Non-file destination modified");
+        for (const auto& entry : fs::directory_iterator(installed.parent_path()))
+            require(entry.path() == installed, "Staging directory leaked");
+        std::cout << "PASS: transactional database installation and replacement\n";
         std::cout << "PASS: local index validation, exact/alias/media lookup, ambiguity, and failed reload\n";
         return 0;
     } catch (const std::exception& e) {

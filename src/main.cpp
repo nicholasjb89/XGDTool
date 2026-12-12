@@ -8,6 +8,36 @@
 #ifndef ENABLE_GUI
 
 #include <CLI/CLI.hpp>
+#include <chrono>
+#include <ctime>
+#include <iomanip>
+#include <iostream>
+#include "TitleHelper/DatabaseMaintenance.h"
+
+namespace {
+int database_info(const std::filesystem::path& path)
+{
+    std::cout << "Database path: " << path.string() << '\n';
+    TitleDatabase database;
+    std::string error;
+    if (!database.load(path, error)) {
+        std::cout << "Status: unavailable (" << error << ")\n";
+        return 1;
+    }
+    std::cout << "Status: valid\nRecords: " << database.size() << '\n';
+    std::error_code ec;
+    const auto modified = std::filesystem::last_write_time(path, ec);
+    if (!ec) {
+        const auto time = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            modified - std::filesystem::file_time_type::clock::now() +
+            std::chrono::system_clock::now());
+        const auto stamp = std::chrono::system_clock::to_time_t(time);
+        if (const auto* utc = std::gmtime(&stamp))
+            std::cout << "Last modified (UTC): " << std::put_time(utc, "%Y-%m-%d %H:%M:%S") << '\n';
+    }
+    return 0;
+}
+} // namespace
 
 int main(int argc, char** argv)
 {
@@ -17,7 +47,8 @@ int main(int argc, char** argv)
     std::filesystem::path in_path;
     std::filesystem::path out_directory;
     OutputSettings output_settings;
-    AutoFormat auto_format = AutoFormat::NONE;
+    bool update_db = false;
+    bool db_info = false;
 
     auto* output_format_group = app.add_option_group("Output Format")->require_option(1);
 
@@ -35,6 +66,8 @@ int main(int argc, char** argv)
     output_format_group->add_flag_function("--xenia",    [&](int64_t) { output_settings.auto_format = AutoFormat::XENIA;   }, "Automatically choose format and settings for use with Xenia");
 
     output_format_group->add_flag_function("--list",     [&](int64_t) { output_settings.file_type = FileType::LIST; }, "List file contents of input image");
+    output_format_group->add_flag("--update-db", update_db, "Download and validate the local Xbox 360 title database");
+    output_format_group->add_flag("--db-info", db_info, "Show local Xbox 360 title database status");
     output_format_group->set_help_flag    ("--help",     "Print this help message and exit");
     output_format_group->set_version_flag ("--version",  XGD::VERSION);
 
@@ -50,11 +83,39 @@ int main(int argc, char** argv)
     settings_group->add_flag_function("--debug",         [&](int64_t) { XGDLog().set_log_level(LogLevel::Debug);         }, "Enable debug logging");
     settings_group->add_flag_function("--quiet",         [&](int64_t) { XGDLog().set_log_level(LogLevel::Error);         }, "Disable all logging except for warnings and errors");
 
-    app.add_option("input_path", in_path, "Input path")->required();
-    app.add_option("output_directory", out_directory, "Output directory");
+    auto* input_arg = app.add_option("input_path", in_path, "Input path (required for conversion/listing)");
+    auto* output_arg = app.add_option("output_directory", out_directory, "Output directory");
 
     CLI11_PARSE(app, argc, argv);
 
+    if (update_db || db_info)
+    {
+        if (input_arg->count() || output_arg->count()) {
+            std::cerr << "Database commands do not accept input or output paths.\n";
+            return 1;
+        }
+        const auto path = TitleDatabase::default_path();
+        if (db_info)
+            return database_info(path);
+        if (output_settings.offline_mode) {
+            std::cerr << "--update-db cannot be used with --offline.\n";
+            return 1;
+        }
+        std::cout << "Updating database: " << path.string() << '\n';
+        std::size_t records = 0;
+        std::string error;
+        if (!DatabaseMaintenance::update(path, records, error)) {
+            std::cerr << "Database update failed: " << error << '\n';
+            return 1;
+        }
+        std::cout << "Database updated: " << records << " records.\n";
+        return 0;
+    }
+
+    if (!input_arg->count()) {
+        std::cerr << "An input path is required for conversion or listing.\n";
+        return 1;
+    }
     if (!std::filesystem::exists(in_path)) 
     {
         XGDLog(Error) << "Input path does not exist: " << in_path.string() << XGDLog::Endl;

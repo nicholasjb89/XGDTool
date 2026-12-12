@@ -240,17 +240,39 @@ def main():
                 assert manifest(destination / "Local First.iso") == (expected_release, {"assets"})
                 assert RejectProxy.requests == 0, "Local title contacted proxy"
 
+                def cli(*args):
+                    return subprocess.run([str(binary), *args], stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, text=True,
+                                          errors="replace", timeout=40, env=proxy_env)
+                saved = db.read_bytes()
+                info = cli("--db-info")
+                assert info.returncode == 0 and "Records: 1" in info.stdout, info.stdout
+                assert "Last modified (UTC):" in info.stdout, info.stdout
+                assert cli("--db-info", "--offline").returncode == 0
+                assert cli("--update-db", "--offline").returncode != 0
+                assert cli("--db-info", str(release)).returncode != 0
+                assert cli("--db-info", "--xiso").returncode != 0
+                assert cli("--xiso").returncode != 0
+                assert RejectProxy.requests == 0, RejectProxy.requests
+                update = cli("--update-db")
+                assert update.returncode != 0 and "Database update failed:" in update.stdout, update.stdout
+                assert db.read_bytes() == saved, "Failed update changed database"
+                assert RejectProxy.requests == 1, RejectProxy.requests
                 db.unlink()
+                missing_info = cli("--db-info")
+                assert missing_info.returncode != 0 and "Status: unavailable" in missing_info.stdout
+                assert RejectProxy.requests == 1, RejectProxy.requests
                 destination = root / "online-outage"
                 destination.mkdir()
                 log = run(binary, "--xiso", release, destination, env=proxy_env)
                 assert "Online title lookup unavailable; using offline naming." in log, log
                 assert manifest(destination / "12345678.iso") == (expected_release, {"assets"})
-                assert RejectProxy.requests == 1, RejectProxy.requests
+                assert RejectProxy.requests == 2, RejectProxy.requests
             finally:
                 proxy.shutdown()
                 worker.join()
         print("PASS: offline presets, local-first network suppression, HTTPS outage fallback", flush=True)
+        print("PASS: database CLI status, argument validation and failed-update preservation", flush=True)
 
         source = root / "bad"
         fixture(source, True, False)
