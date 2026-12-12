@@ -107,9 +107,17 @@ void GoDReader::populate_data_files(const std::filesystem::path& in_directory, i
     }
     for (const auto& entry : std::filesystem::directory_iterator(in_directory)) 
     {
-        if (entry.is_regular_file() && StringUtils::case_insensitive_search(entry.path().string(), "Data")) 
+        if (entry.is_regular_file())
         {
-            in_god_data_paths_.push_back(entry.path());
+            // Only fragment basenames qualify. A parent directory containing
+            // "data" must not turn its companion header into a fragment.
+            const auto name = StringUtils::to_lower(entry.path().filename().string());
+            if (name.size() == 8 && name.compare(0, 4, "data") == 0 &&
+                std::all_of(name.begin() + 4, name.end(),
+                            [](char c) { return c >= '0' && c <= '9'; }))
+            {
+                in_god_data_paths_.push_back(entry.path());
+            }
         } 
         else if (entry.is_directory()) 
         {

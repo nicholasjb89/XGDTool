@@ -44,3 +44,7 @@ XDG_DATA_HOME/LOCALAPPDATA directories, exercise missing, malformed and unknown
 metadata fallbacks, and verify Media ID disambiguation, safe path components and
 complete output file integrity after local naming. Disc numbering and overwrite
 protection are not yet implemented. The original output folder layout is retained.
+
+The metadata fixture also exercises fragment discovery under a parent directory
+containing "data", ignoring unrelated files and the companion header, and uses
+an intentionally byte-reversed competing Media ID to detect host-endian lookup errors.

@@ -6,6 +6,7 @@
 #include <openssl/sha.h>
 
 #include "Utils/StringUtils.h"
+#include "Utils/EndianUtils.h"
 #include "TitleHelper/TitleHelper.h"
 #include "TitleHelper/TitleDatabase.h"
 
@@ -254,7 +255,11 @@ bool TitleHelper::set_x360_titles_local(ExeTool& exe_tool)
     }
 
     const auto title_id = StringUtils::uint32_to_hex_string(title_id_);
-    const auto media_id = StringUtils::uint32_to_hex_string(xex_cert_.media_id);
+    // The execution-info struct is read as raw big-endian XEX bytes.
+    // Normalize a copy; other consumers still expect the original struct.
+    uint32_t host_media_id = xex_cert_.media_id;
+    EndianUtils::big_32(host_media_id);
+    const auto media_id = StringUtils::uint32_to_hex_string(host_media_id);
     const auto title = database.lookup(title_id, media_id);
     if (!title)
     {

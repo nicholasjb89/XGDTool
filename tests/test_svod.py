@@ -132,8 +132,12 @@ def main():
             assert manifest(images[0]) == (expected, {"assets"})
             print(f"PASS: {name} listing, conversion, directory-prefix collision, sector/hash/fragment boundaries", flush=True)
         # Exercise real TitleHelper integration without internet or real games.
+        # The parent intentionally contains "data". The companion header
+        # and unrelated files must not be mistaken for DataNNNN fragments.
         source = root / "metadata-source"
         expected = fixture(source, True, False)
+        (source / "Data-not-a-fragment.txt").write_text("not an SVOD fragment", encoding="utf-8")
+        assert manifest(source) == (expected, {"assets"})
         db = data_home / "XGDTool" / "database" / "games.json"
         db.parent.mkdir(parents=True)
         cases = [
@@ -141,7 +145,7 @@ def main():
             ("corrupt", "<html>bad response</html>", "metadata-source", False),
             ("unknown", json.dumps([{"id": "99999999", "title": "Other"}]), "metadata-source", False),
             ("local", json.dumps([
-                {"id": "12345678", "title": "Wrong Media", "media_id": ["00000002"]},
+                {"id": "12345678", "title": "Wrong Media", "media_id": ["01000000"]},
                 {"id": "12345678", "title": "Synthetic / Game", "media_id": ["00000001"]},
             ]), "Synthetic _ Game", True),
         ]
