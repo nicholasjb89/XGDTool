@@ -587,7 +587,9 @@ void MainFrame::on_update_database(wxCommandEvent&)
 
 void MainFrame::on_database_completed(wxThreadEvent& event)
 {
-    if (processing_thread_ && processing_thread_->joinable())
+    if (!processing_thread_)
+        return;
+    if (processing_thread_->joinable())
         processing_thread_->join();
     processing_thread_.reset();
     if (closing_)

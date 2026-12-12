@@ -169,3 +169,8 @@ Filesystem validation preserves zero-byte files and empty directories, checks
 SVOD fragment numbering for both layouts, and rejects malformed directory
 structures before creating new images. Partial-scrub sector selection uses the
 same validated directory entries as listing and reauthoring.
+
+Pause and cancellation are cooperative batch-level requests. Cancel wakes a
+paused conversion and stops the remaining queue; cancelled rows are reported
+separately from failures. Closing the GUI waits for processing cleanup. A
+blocking operation or metadata request can delay cancellation acknowledgement.

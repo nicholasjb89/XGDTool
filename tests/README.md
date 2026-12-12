@@ -176,3 +176,39 @@ package mixing, and malformed directory links and names. RC1's corrupt-payload
 fixture now fails earlier during extent validation; the output_stage CTest still
 exercises interruption after an actual write. These checks are structural, not
 SVOD hash/signature verification or a complete untrusted-input security audit.
+
+## RC3 — GUI processing safety
+
+Each Process All creates one ProcessingControl session. GUI pause/resume/cancel
+commands change only this synchronized state; readers, writers and extractors
+are owned exclusively by the coordinator worker. Cancel is sticky for the batch
+and wakes a paused worker. Checkpoints cover input preparation, directory/AVL
+traversal, payload writing, archive operations and GoD hash-table generation.
+Compression workers finish the current submitted work before the coordinator
+can unwind. A checkpoint immediately before staged publication prevents a
+cancelled item from being published if cancellation has reached that boundary.
+Once publication begins, it is allowed to finish so a multi-file set is not
+abandoned halfway through. Cancel is cooperative, not an asynchronous thread
+kill; a blocking I/O call or online metadata request can delay acknowledgement.
+
+Cancelled rows are separate from failed rows; later rows remain pending. A new
+batch has fresh control state. Window close requests cancel active conversion
+and wait for worker completion without destroying the frame/event target. A
+non-vetoable close joins synchronously. Database update is not cancellable; a
+close during it waits for its existing bounded request and finalization.
+
+CTest processing_control covers cancellation before processing, pause/resume,
+cancel while paused, scoped session isolation, cancellation before publication,
+and successful retry with a new session. It is a headless state-machine test,
+not an automated wxWidgets event test.
+
+Manual GUI smoke checks (use a fresh output directory and large source):
+1. Pause during conversion, resume, and verify the resulting image.
+2. Pause and cancel without resuming; verify the active row says Cancelled,
+   no final output or private stage remains, and later rows remain pending.
+3. Cancel immediately after Process All, including during preparation.
+4. Retry and verify completed images skip while unfinished games convert.
+5. Close the frame during running and paused conversions and confirm it exits
+   after cleanup. Repeat during a database update (wait for completion).
+6. Repeat several batches and rapid pause/resume/cancel sequences. Check that
+   no previous-batch results or progress updates are applied to a new batch.
