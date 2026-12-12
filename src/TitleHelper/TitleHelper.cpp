@@ -90,6 +90,12 @@ void TitleHelper::initialize()
 
 void TitleHelper::initialize_offline(ExeTool& exe_tool) 
 {
+    if (platform_ == Platform::X360)
+    {
+        // A dashboard content directory such as 00004000 is not a title.
+        apply_x360_title(exe_tool, StringUtils::uint32_to_hex_string(title_id_));
+        return;
+    }
     if (image_reader_) 
     {
         title_name_ = image_reader_->name();
@@ -267,34 +273,8 @@ bool TitleHelper::set_x360_titles_local(ExeTool& exe_tool)
         return false;
     }
 
-    // Database names are data, not paths. Keep them in a single component.
-    // Full collision and multi-disc handling is separate from title lookup.
-    std::string name = *title;
-    for (char& ch : name)
-    {
-        if (static_cast<unsigned char>(ch) < 32 ||
-            std::string("<>:\"/\\|?*").find(ch) != std::string::npos)
-            ch = '_';
-    }
-    const auto end = name.find_last_not_of(" .");
-    if (end == std::string::npos)
-        return false;
-    name.erase(end + 1);
-    // Reject Windows device names, even when followed by an extension.
-    std::string stem = name.substr(0, name.find('.'));
-    for (char& ch : stem)
-    {
-        if (ch >= 'a' && ch <= 'z')
-            ch = static_cast<char>(ch - 'a' + 'A');
-    }
-    const auto stem_end = stem.find_last_not_of(' ');
-    if (stem_end != std::string::npos)
-        stem.erase(stem_end + 1);
-    if (!StringUtils::safe_string(stem))
-        name = "_" + name;
-
-    apply_x360_title(exe_tool, name);
-    XGDLog() << "Local title database: " << title_id << " -> " << name << "\n";
+    apply_x360_title(exe_tool, *title);
+    XGDLog() << "Local title database: " << title_id << " -> " << title_name_ << "\n";
     return true;
 }
 
@@ -309,37 +289,77 @@ bool TitleHelper::set_x360_titles_online(ExeTool& exe_tool)
         return false;
     }
 
-    clean_title_name(name);
     apply_x360_title(exe_tool, name);
     return true;
 }
 
+namespace {
+std::string safe_title(std::string name, const std::string& fallback)
+{
+    for (char& ch : name)
+    {
+        if (static_cast<unsigned char>(ch) < 32 ||
+            static_cast<unsigned char>(ch) == 127 ||
+            std::string("<>:\"/\\|?*").find(ch) != std::string::npos)
+            ch = '_';
+    }
+    auto first = name.find_first_not_of(" .");
+    if (first == std::string::npos)
+        return fallback;
+    name = name.substr(first, name.find_last_not_of(" .") - first + 1);
+
+    // Windows also reserves device names followed by extensions.
+    std::string stem = name.substr(0, name.find('.'));
+    const auto last = stem.find_last_not_of(' ');
+    if (last != std::string::npos)
+        stem.erase(last + 1);
+    for (char& ch : stem)
+        if (ch >= 'a' && ch <= 'z')
+            ch = static_cast<char>(ch - 'a' + 'A');
+    if (!StringUtils::safe_string(stem) || stem == "CONIN$" || stem == "CONOUT$" ||
+        stem == "COM\xC2\xB9" || stem == "COM\xC2\xB2" || stem == "COM\xC2\xB3" ||
+        stem == "LPT\xC2\xB9" || stem == "LPT\xC2\xB2" || stem == "LPT\xC2\xB3")
+        name = "_" + name;
+    return name;
+}
+
+std::string bounded_title(const std::string& name, size_t limit,
+                          const std::string& suffix, const std::string& fallback)
+{
+    // Reserve room before truncating so disc numbers and IDs never disappear.
+    auto base = StringUtils::truncate_utf8(name, limit - suffix.size() + 1);
+    return safe_title(base, fallback) + suffix;
+}
+} // namespace
+
+std::string TitleHelper::release_suffix() const
+{
+    uint32_t media_id = xex_cert_.media_id;
+    EndianUtils::big_32(media_id);
+    return " [" + StringUtils::uint32_to_hex_string(title_id_) + "-" +
+        StringUtils::uint32_to_hex_string(media_id) + "]";
+}
+
 void TitleHelper::apply_x360_title(ExeTool& exe_tool, const std::string& name)
 {
-    title_name_      = name;
-    iso_name_        = name;
-    folder_name_     = name;
-    god_folder_name_ = name;
-
-    // Keep the existing byte limits without splitting UTF-8 characters.
-    auto bounded_name = [](const std::string& value, size_t limit) {
-        auto result = StringUtils::truncate_utf8(value, limit + 1);
-        const auto last = result.find_last_not_of(" .");
-        return last == std::string::npos ? std::string() : result.substr(0, last + 1);
-    };
-    title_name_      = bounded_name(title_name_, 40);
-    iso_name_        = bounded_name(iso_name_, 36);
-    folder_name_     = bounded_name(folder_name_, 42);
-    god_folder_name_ = bounded_name(god_folder_name_, 31) + " [" + StringUtils::uint32_to_hex_string(title_id_) + "]";
-
-    unique_name_     = create_unique_name(exe_tool.xex_cert());
-    utf16_title_name_ = StringUtils::utf8_to_utf16(title_name_);
-
-    if (utf16_title_name_.size() > 40) 
+    const auto id = StringUtils::uint32_to_hex_string(title_id_);
+    const auto base = safe_title(name, id);
+    std::string disc_suffix;
+    if (xex_cert_.disc_count > 1 && xex_cert_.disc_number > 0 &&
+        xex_cert_.disc_number <= xex_cert_.disc_count)
     {
-        utf16_title_name_.resize(40);
+        disc_suffix = " (Disc " + std::to_string(xex_cert_.disc_number) + ")";
     }
 
+    title_name_ = bounded_title(base, 40, "", id);
+    iso_name_ = bounded_title(base, 36, disc_suffix, id);
+    folder_name_ = bounded_title(base, 42, disc_suffix, id);
+    god_folder_name_ = bounded_title(base, 42, disc_suffix + " [" + id + "]", id);
+
+    unique_name_ = create_unique_name(exe_tool.xex_cert());
+    utf16_title_name_ = StringUtils::utf8_to_utf16(title_name_);
+    if (utf16_title_name_.size() > 40)
+        utf16_title_name_.resize(40);
 }
 
 const std::vector<char>& TitleHelper::title_icon() {

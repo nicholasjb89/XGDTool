@@ -165,6 +165,9 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
 
     std::filesystem::path out_path = get_output_path(output_directory_, *title_helper);
 
+    if (output_settings_.attach_xbe && title_helper->platform() == Platform::OGX)
+        require_unused_output(out_path.parent_path() / "default.xbe");
+
     switch (input_info.file_type) 
     {
         case FileType::DIR:
@@ -212,8 +215,10 @@ std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& inpu
     }
     else if (input_info.file_type == FileType::ZAR)
     {
+        const auto out_path = output_directory_ / input_info.paths.front().stem();
+        require_unused_output(out_path);
         zar_extractor_ = std::make_unique<ZARExtractor>(input_info.paths.front());
-        zar_extractor_->extract(output_directory_ / input_info.paths.front().stem());
+        zar_extractor_->extract(out_path);
         reset_processor();
         return { output_directory_ / input_info.paths.front().stem() };
     }
@@ -287,6 +292,7 @@ void InputHelper::list_files(const InputInfo& input_info)
 std::filesystem::path InputHelper::extract_temp_zar(const std::filesystem::path& in_path)
 {
     std::filesystem::path temp_path = output_directory_ / "_temp";
+    require_unused_output(temp_path);
 
     try 
     {
@@ -294,7 +300,7 @@ std::filesystem::path InputHelper::extract_temp_zar(const std::filesystem::path&
     } 
     catch (const std::filesystem::filesystem_error& e) 
     {
-        XGDException(ErrCode::FS_MKDIR, HERE(), e.what());
+        throw XGDException(ErrCode::FS_MKDIR, HERE(), e.what());
     }
     
     ZARExtractor zar_extractor(in_path);

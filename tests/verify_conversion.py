@@ -21,6 +21,8 @@ PART_BYTES = 0xA290000
 class Image:
     def __init__(self, path, stack):
         self.path = Path(path)
+        if not self.path.exists():
+            raise ValueError(f"Input path does not exist: {self.path}")
         self.start = 0
         self.fragments = []
         if self.path.is_file():

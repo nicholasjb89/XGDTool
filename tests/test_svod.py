@@ -21,7 +21,7 @@ def payload(n, salt):
     return bytes((i*37+salt) % 251 for i in range(n))
 
 
-def fixture(base, enhanced, two_parts=True):
+def fixture(base, enhanced, two_parts=True, media_id=1, title_id=0x12345678, disc=1, discs=1):
     base.mkdir()
     partdir = base / "package.data"
     partdir.mkdir()
@@ -39,7 +39,7 @@ def fixture(base, enhanced, two_parts=True):
     # Synthetic XEX header sufficient for metadata extraction, not playable.
     exe = struct.pack(">4s5I", b"XEX2", 0, 56, 0, 0, 1)
     exe += struct.pack(">II", 0x40006, 32)
-    exe += struct.pack(">4I4BI", 1, 0, 0, 0x12345678, 2, 0, 1, 1, 0)
+    exe += struct.pack(">4I4BI", media_id, 0, 0, title_id, 2, 0, disc, discs, 0)
     expected = {"default.xex": exe, "assets/cross_hash.bin": payload(5001, 7),
                 "assets/cross_part.bin": payload(7001, 19),
                 "assetsLib.dll": payload(91, 23)}
@@ -141,9 +141,9 @@ def main():
         db = data_home / "XGDTool" / "database" / "games.json"
         db.parent.mkdir(parents=True)
         cases = [
-            ("missing", None, "metadata-source", False),
-            ("corrupt", "<html>bad response</html>", "metadata-source", False),
-            ("unknown", json.dumps([{"id": "99999999", "title": "Other"}]), "metadata-source", False),
+            ("missing", None, "12345678", False),
+            ("corrupt", "<html>bad response</html>", "12345678", False),
+            ("unknown", json.dumps([{"id": "99999999", "title": "Other"}]), "12345678", False),
             ("local", json.dumps([
                 {"id": "12345678", "title": "Wrong Media", "media_id": ["01000000"]},
                 {"id": "12345678", "title": "Synthetic / Game", "media_id": ["00000001"]},
@@ -156,10 +156,54 @@ def main():
             out.mkdir()
             log = run(binary, "--xiso", "--offline", source, out, env=env)
             assert ("Local title database: 12345678 ->" in log) == matched, log
-            image = out / name / (name + ".iso")
+            image = out / (name + ".iso")
             assert image.is_file(), (image, log)
             assert manifest(image) == (expected, {"assets"})
             print(f"PASS: metadata {case}, offline naming and file integrity", flush=True)
+        # Distinct discs, different releases, and occupied split-file names.
+        db.write_text(json.dumps([
+            {"id": "12345678", "title": "Synthetic Game"},
+            {"id": "12345679", "title": "CON.txt"},
+            {"id": "12345680", "title": "é" * 60},
+            {"id": "12345681", "title": " .. "},
+        ]), encoding="utf-8")
+        out = root / "naming-output"
+        out.mkdir()
+        for disc in (1, 2):
+            disc_source = root / ("disc-" + str(disc))
+            expected_disc = fixture(disc_source, True, False, disc=disc, discs=2)
+            run(binary, "--xiso", "--offline", disc_source, out, env=env)
+            image = out / f"Synthetic Game (Disc {disc}).iso"
+            assert manifest(image) == (expected_disc, {"assets"})
+        original = out / "Synthetic Game.iso"
+        original.write_bytes(b"do not overwrite")
+        release = root / "different-release"
+        expected_release = fixture(release, True, False, media_id=0xABCDEF01)
+        run(binary, "--xiso", "--offline", release, out, env=env)
+        alternate = out / "Synthetic Game [12345678-ABCDEF01].iso"
+        assert manifest(alternate) == (expected_release, {"assets"})
+        assert original.read_bytes() == b"do not overwrite"
+        digest = hashlib.sha256(alternate.read_bytes()).digest()
+        run(binary, "--xiso", "--offline", release, out, env=env, fail="Output already exists")
+        assert hashlib.sha256(alternate.read_bytes()).digest() == digest
+        assert original.read_bytes() == b"do not overwrite"
+
+        split_out = root / "split-conflict"
+        split_out.mkdir()
+        split = split_out / "synthetic game.01.ISO"
+        split.write_bytes(b"split sentinel")
+        run(binary, "--xiso", "--offline", release, split_out, env=env)
+        assert split.read_bytes() == b"split sentinel"
+        assert manifest(split_out / alternate.name) == (expected_release, {"assets"})
+
+        for tid, filename in [(0x12345679, "_CON.txt"), (0x12345680, "é" * 18),
+                              (0x12345681, "12345681")]:
+            item = root / f"title-{tid:08X}"
+            expected_item = fixture(item, True, False, title_id=tid)
+            run(binary, "--xiso", "--offline", item, out, env=env)
+            assert manifest(out / (filename + ".iso")) == (expected_item, {"assets"})
+        print("PASS: disc numbering, release collisions, split-family protection, reserved names, UTF-8 and fallback", flush=True)
+
         source = root / "bad"
         fixture(source, True, False)
         part = source / "package.data" / "Data0000"

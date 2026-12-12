@@ -42,8 +42,17 @@ it is diagnostic, not a required network-dependent test.
 The synthetic SVOD integration tests also isolate the user's database via temporary
 XDG_DATA_HOME/LOCALAPPDATA directories, exercise missing, malformed and unknown
 metadata fallbacks, and verify Media ID disambiguation, safe path components and
-complete output file integrity after local naming. Disc numbering and overwrite
-protection are not yet implemented. The original output folder layout is retained.
+complete output file integrity after local naming.
+
+Stage 3 writes Xbox 360 XISOs directly into the chosen output directory.
+Unknown titles use their eight-digit Title ID; valid multi-disc metadata adds
+a (Disc N) suffix. Existing Xbox 360 ISO or numbered split names cause one
+release-specific alternate name to be tried; if that is occupied, conversion
+is refused. Other formats retain their existing layout and refuse occupied
+output paths, including split-family names where applicable. This preflight
+protects ordinary sequential conversions, not concurrent external writers.
+Tests exercise disc numbering, different media IDs, existing file preservation,
+case-insensitive split collisions, Windows reserved names and UTF-8 truncation.
 
 The metadata fixture also exercises fragment discovery under a parent directory
 containing "data", ignoring unrelated files and the companion header, and uses

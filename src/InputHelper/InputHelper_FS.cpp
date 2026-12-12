@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <system_error>
 
 #include "Utils/StringUtils.h"
 #include "InputHelper/InputHelper.h"
@@ -174,6 +175,57 @@ bool InputHelper::is_part_2_file(const std::filesystem::path& path)
     return false;
 }
 
+namespace {
+// Case-insensitive ASCII matching also protects portable libraries copied
+// between Linux and Windows. Match dangling symlinks as occupied names.
+std::string ascii_lower(std::string value)
+{
+    for (char& c : value)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    return value;
+}
+
+bool occupied(const std::filesystem::path& path, bool split_family)
+{
+    namespace fs = std::filesystem;
+    if (fs::exists(fs::symlink_status(path)))
+        return true;
+    const auto parent = path.parent_path();
+    if (!fs::exists(parent))
+        return false;
+    const auto name = ascii_lower(path.filename().u8string());
+    const auto prefix = ascii_lower(path.stem().u8string()) + ".";
+    const auto extension = ascii_lower(path.extension().u8string());
+    for (const auto& entry : fs::directory_iterator(parent))
+    {
+        const auto other = ascii_lower(entry.path().filename().u8string());
+        if (other == name)
+            return true;
+        // Writers may first create title.1.iso/cci/cso and rename it.
+        // Reserve all numbered variants, including zero-padded ones.
+        if (split_family && other.size() > prefix.size() + extension.size() &&
+            other.compare(0, prefix.size(), prefix) == 0 &&
+            other.compare(other.size() - extension.size(), extension.size(), extension) == 0)
+        {
+            const auto number = other.substr(prefix.size(),
+                other.size() - prefix.size() - extension.size());
+            if (std::all_of(number.begin(), number.end(),
+                            [](char c) { return c >= '0' && c <= '9'; }))
+                return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+void InputHelper::require_unused_output(const std::filesystem::path& path, bool split_family)
+{
+    if (occupied(path, split_family))
+        throw XGDException(ErrCode::FS_EXISTS, HERE(),
+                           "Output already exists; refusing to overwrite: " + path.string());
+}
+
 std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& out_directory, TitleHelper& title_helper)
 {
     std::filesystem::path out_path = out_directory;
@@ -184,7 +236,7 @@ std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& 
             out_path /= title_helper.folder_name();
             break;
         case FileType::ISO:
-            if (!output_settings_.xemu_paths) 
+            if (!output_settings_.xemu_paths && title_helper.platform() != Platform::X360) 
             {
                 out_path /= title_helper.folder_name();
             } 
@@ -210,6 +262,18 @@ std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& 
         default:
             throw XGDException(ErrCode::MISC, HERE(), "Invalid output file type");
     }
+    const bool split_family = output_settings_.file_type == FileType::ISO ||
+        output_settings_.file_type == FileType::CCI || output_settings_.file_type == FileType::CSO;
+    if (output_settings_.file_type == FileType::ISO &&
+        title_helper.platform() == Platform::X360 && occupied(out_path, true))
+    {
+        // A second release may share the same display title. Try one
+        // deterministic release-specific name, then refuse further collisions.
+        const auto alternate = out_path.stem().u8string() + title_helper.release_suffix() +
+            out_path.extension().u8string();
+        out_path = out_path.parent_path() / std::filesystem::u8path(alternate);
+    }
+    require_unused_output(out_path, split_family);
     return out_path;
 }
 

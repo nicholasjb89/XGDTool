@@ -30,6 +30,7 @@ public:
     const std::vector<char>& title_icon();
 
     Platform platform() { return platform_; };
+    std::string release_suffix() const;
     const Xex::ExecutionInfo& xex_cert() { return xex_cert_; };
     const Xbe::Cert& xbe_cert() { return xbe_cert_; };
 
