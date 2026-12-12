@@ -4,6 +4,7 @@
 
 #include "Utils/StringUtils.h"
 #include "InputHelper/InputHelper.h"
+#include "ImageExtractor/ExtractionPath.h"
 
 namespace {
 std::string lower_filename(const std::filesystem::path& path)
@@ -243,7 +244,7 @@ std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& 
     switch (output_settings_.file_type)
     {
         case FileType::DIR:
-            out_path /= title_helper.folder_name();
+            out_path /= ExtractionPath::component(title_helper.folder_name());
             break;
         case FileType::ISO:
             if (!output_settings_.xemu_paths && title_helper.platform() != Platform::X360) 

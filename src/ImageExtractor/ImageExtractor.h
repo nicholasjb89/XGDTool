@@ -31,8 +31,8 @@ private:
     uint64_t prog_total_{0};
     uint64_t prog_processed_{0};
 
-    void extract_file(const Xiso::DirectoryEntry& dir_entry);
-    void extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entry);
+    void extract_file(const Xiso::DirectoryEntry& dir_entry, const std::filesystem::path& output);
+    void extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entry, const std::filesystem::path& output);
     void check_status_flags();
 };
 

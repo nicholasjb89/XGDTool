@@ -2,6 +2,7 @@
 
 #include "XGD.h"
 #include "ZARExtractor/ZARExtractor.h"
+#include "ImageExtractor/ExtractionPath.h"
 
 ZARExtractor::ZARExtractor(const std::filesystem::path& in_zar_path)
     : in_zar_path_(in_zar_path) {};
@@ -24,7 +25,7 @@ void ZARExtractor::calculate_total_recursive(ZArchiveReader* reader, std::string
 
     if (dir_handle == ZARCHIVE_INVALID_NODE)
     {
-        return;
+        throw std::runtime_error("Invalid archive directory");
     }
 
     uint32_t dir_entry_count = reader->GetDirEntryCount(dir_handle);
@@ -36,8 +37,9 @@ void ZARExtractor::calculate_total_recursive(ZArchiveReader* reader, std::string
         
         if (!reader->GetDirEntry(dir_handle, i, dir_entry))
         {
-            return;
+            throw std::runtime_error("Invalid archive directory entry");
         }
+        ExtractionPath::validate_component(dir_entry.name);
 
         if (dir_entry.isDirectory)
         {
@@ -64,18 +66,22 @@ void ZARExtractor::extract(const std::filesystem::path& out_dir_path)
         throw XGDException(ErrCode::FILE_OPEN, HERE(), "Failed to open ZArchive file");
     }
 
-    std::filesystem::create_directories(out_dir_path);
+    prog_total_ = 0;
+    prog_processed_ = 0;
     calculate_total_recursive(z_reader.get(), "", false);
+    ExtractionPath::Destination destination(out_dir_path);
 
     XGDLog() << "Extracting files from ZAR archive" << XGDLog::Endl;
 
-    if (!extract_recursive(z_reader.get(), "", out_dir_path))
+    if (!extract_recursive(z_reader.get(), "", {}, destination))
     {
         throw XGDException(ErrCode::MISC, HERE(), "Failed to extract ZArchive file");
     }
 }
 
-bool ZARExtractor::extract_recursive(ZArchiveReader* reader, std::string src_path, std::filesystem::path out_dir_path)
+bool ZARExtractor::extract_recursive(ZArchiveReader* reader, std::string src_path,
+                                     const std::filesystem::path& relative,
+                                     ExtractionPath::Destination& destination)
 {
     ZArchiveNodeHandle dir_handle = reader->LookUp(src_path, false, true);
 
@@ -96,22 +102,19 @@ bool ZARExtractor::extract_recursive(ZArchiveReader* reader, std::string src_pat
             return false;
         }
 
-        std::filesystem::path entry_path = out_dir_path / std::string(dir_entry.name);
+        const auto entry_path = relative / ExtractionPath::component(dir_entry.name);
 
         if (dir_entry.isDirectory)
         {
-            if (!std::filesystem::create_directories(entry_path))
-            {
-                return false;
-            }
-            if (!extract_recursive(reader, src_path + "/" + std::string(dir_entry.name), entry_path))
+            destination.create_directory(entry_path);
+            if (!extract_recursive(reader, src_path + "/" + std::string(dir_entry.name), entry_path, destination))
             {
                 return false;
             }
         }
         else if (dir_entry.isFile)
         {
-            if (!extract_file(reader, src_path + "/" + std::string(dir_entry.name), entry_path))
+            if (!extract_file(reader, src_path + "/" + std::string(dir_entry.name), destination.new_file(entry_path)))
             {
                 return false;
             }

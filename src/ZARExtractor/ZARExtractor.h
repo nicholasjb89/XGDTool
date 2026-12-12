@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include "InputHelper/ProcessingControl.h"
+#include "ImageExtractor/ExtractionPath.h"
 
 #include "zarchive/zarchivereader.h"
 
@@ -24,7 +25,8 @@ private:
 
     std::filesystem::path in_zar_path_;
 
-    bool extract_recursive(ZArchiveReader* reader, std::string src_path, std::filesystem::path out_dir_path);
+    bool extract_recursive(ZArchiveReader* reader, std::string src_path,
+                           const std::filesystem::path& relative, ExtractionPath::Destination& destination);
     bool extract_file(ZArchiveReader* reader, std::string_view src_path, const std::filesystem::path& path);
     void calculate_total_recursive(ZArchiveReader* reader, std::string src_path, bool list_files = true);
     void check_status_flags();

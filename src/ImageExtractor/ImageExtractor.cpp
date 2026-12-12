@@ -4,6 +4,7 @@
 #include "Executable/ExeTool.h"
 #include "Utils/StringUtils.h"
 #include "ImageExtractor/ImageExtractor.h"
+#include "ImageExtractor/ExtractionPath.h"
 
 ImageExtractor::ImageExtractor(ImageReader& image_reader, TitleHelper& title_helper, const bool allowed_media_patch, const bool rename_xbe)
     : image_reader_(image_reader), title_helper_(title_helper), allowed_media_patch_(allowed_media_patch), rename_xbe_(rename_xbe) {}
@@ -15,66 +16,43 @@ void ImageExtractor::extract(const std::filesystem::path& out_dir_path)
     prog_total_ = image_reader_.total_file_bytes();
     prog_processed_ = 0;
 
-    if (!std::filesystem::exists(out_dir_path)) 
-    {
-        std::filesystem::create_directories(out_dir_path);
-    }
-
-    struct RestoreCwd {
-        std::filesystem::path original;
-        ~RestoreCwd() noexcept {
-            std::error_code ec;
-            std::filesystem::current_path(original, ec);
-        }
-    } restore{std::filesystem::current_path()};
-    std::filesystem::current_path(out_dir_path);
-
-    XGDLog() << "Extracting image" << XGDLog::Endl;
-
-    for (auto& dir_entry : dir_entries)
+    // Check raw names as well as assembled paths: a separator in a raw
+    // filename is never a legitimate directory hierarchy.
+    for (const auto& entry : dir_entries)
     {
         check_status_flags();
-        if (!StringUtils::safe_string(dir_entry.filename)) 
-        {
-            XGDLog(Error) << "Filename contains potentially dangerous characters.\nSkipping: " << dir_entry.filename << "\n";
-            continue;
-        }
-
-        if (dir_entry.header.attributes & Xiso::ATTRIBUTE_DIRECTORY) 
-        {
-            if (!dir_entry.path.empty() && !std::filesystem::exists(dir_entry.path)) 
-            {
-                std::filesystem::create_directories(dir_entry.path);
-            }
-        } 
-        else 
-        {
-            if (!dir_entry.path.parent_path().empty() && !std::filesystem::exists(dir_entry.path.parent_path())) 
-            {
-                std::filesystem::create_directories(dir_entry.path.parent_path());
-            }
-
-            if ((allowed_media_patch_ || rename_xbe_) &&
-                dir_entry.filename.size() > 4 &&
-                StringUtils::case_insensitive_search(dir_entry.filename, "default.xbe"))
-            {
-                extract_file_xbe_patch(dir_entry);
-            }
-            else
-            {
-                extract_file(dir_entry);
-            }
-        }
+        ExtractionPath::validate_component(entry.filename);
+        ExtractionPath::validate_relative(entry.path);
     }
 
+    ExtractionPath::Destination destination(out_dir_path);
+    XGDLog() << "Extracting image" << XGDLog::Endl;
+
+    // ImageReader returns directories first in path order, so their
+    // parents must have been created before extracting any file.
+    for (const auto& entry : dir_entries)
+    {
+        check_status_flags();
+        if (entry.header.attributes & Xiso::ATTRIBUTE_DIRECTORY)
+            destination.create_directory(entry.path);
+        else
+        {
+            const auto output = destination.new_file(entry.path);
+            if ((allowed_media_patch_ || rename_xbe_) &&
+                StringUtils::to_lower(entry.filename) == "default.xbe")
+                extract_file_xbe_patch(entry, output);
+            else
+                extract_file(entry, output);
+        }
+    }
 }
 
-void ImageExtractor::extract_file(const Xiso::DirectoryEntry& dir_entry) 
+void ImageExtractor::extract_file(const Xiso::DirectoryEntry& dir_entry, const std::filesystem::path& output) 
 {
-    std::ofstream out_file(dir_entry.path, std::ios::binary);
+    std::ofstream out_file(output, std::ios::binary);
     if (!out_file.is_open()) 
     {
-        throw XGDException(ErrCode::FILE_OPEN, HERE(), "Failed to open file for writing: " + dir_entry.path.string());
+        throw XGDException(ErrCode::FILE_OPEN, HERE(), "Failed to open file for writing: " + output.string());
     }
     
     size_t bytes_remaining = dir_entry.header.file_size;
@@ -91,7 +69,7 @@ void ImageExtractor::extract_file(const Xiso::DirectoryEntry& dir_entry)
         out_file.write(buffer.data(), read_size);
         if (!out_file) 
         {
-            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to write to file: " + dir_entry.path.string());
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to write to file: " + output.string());
         }
 
         bytes_remaining -= read_size;
@@ -109,10 +87,13 @@ void ImageExtractor::extract_file(const Xiso::DirectoryEntry& dir_entry)
         throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to close output file");
 }
 
-void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entry) 
+void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entry, const std::filesystem::path& output) 
 {
     ExeTool exe_tool(image_reader_, dir_entry.path);
     Xbe::Cert xbe_cert = exe_tool.xbe_cert();
+    if (exe_tool.cert_offset() > dir_entry.header.file_size ||
+        sizeof(Xbe::Cert) > dir_entry.header.file_size - exe_tool.cert_offset())
+        throw XGDException(ErrCode::XBE_INVALID, HERE(), "XBE certificate exceeds extracted file bounds");
 
     if (allowed_media_patch_)
     {
@@ -134,10 +115,10 @@ void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entr
 
     std::vector<char> buffer(Xiso::SECTOR_SIZE);
 
-    std::ofstream out_file(dir_entry.path, std::ios::binary);
+    std::ofstream out_file(output, std::ios::binary);
     if (!out_file.is_open()) 
     {
-        throw XGDException(ErrCode::FILE_OPEN, HERE(), "Failed to open file for writing: " + dir_entry.path.string());
+        throw XGDException(ErrCode::FILE_OPEN, HERE(), "Failed to open file for writing: " + output.string());
     }
 
     while (bytes_remaining > 0) 
@@ -150,7 +131,7 @@ void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entr
             image_reader_.read_sector(current_sector, cert_buffer.data());
             current_sector++;
 
-            if (current_sector <= image_reader_.total_sectors())
+            if (write_size > Xiso::SECTOR_SIZE && current_sector < image_reader_.total_sectors())
             {
                 image_reader_.read_sector(current_sector, cert_buffer.data() + Xiso::SECTOR_SIZE);
                 current_sector++;
@@ -161,7 +142,7 @@ void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entr
             out_file.write(cert_buffer.data(), write_size);
             if (out_file.fail())
             {
-                throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to write to file: " + dir_entry.path.string());
+                throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to write to file: " + output.string());
             }
 
             bytes_remaining -= write_size;
@@ -180,7 +161,7 @@ void ImageExtractor::extract_file_xbe_patch(const Xiso::DirectoryEntry& dir_entr
         out_file.write(buffer.data(), write_size);
         if (!out_file) 
         {
-            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to write to file: " + dir_entry.path.string());
+            throw XGDException(ErrCode::FILE_WRITE, HERE(), "Failed to write to file: " + output.string());
         }
 
         bytes_remaining -= write_size;

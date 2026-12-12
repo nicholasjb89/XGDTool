@@ -2,6 +2,7 @@
 #include "InputHelper/InputHelper.h"
 #include "Executable/AttachXbeTool.h"
 #include "InputHelper/OutputStage.h"
+#include "ImageExtractor/ExtractionPath.h"
 
 InputHelper::InputHelper(std::filesystem::path in_path, std::filesystem::path out_directory, OutputSettings output_settings)
     :   output_directory_(out_directory), 
@@ -238,7 +239,9 @@ std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& inpu
     }
     else if (input_info.file_type == FileType::ZAR)
     {
-        const auto out_path = output_directory_ / input_info.paths.front().stem();
+        const auto name = input_info.paths.front().stem();
+        ExtractionPath::validate_component(ExtractionPath::utf8(name));
+        const auto out_path = output_directory_ / name;
         require_unused_output(out_path, false, true);
         control_.checkpoint();
         OutputStage stage(out_path.parent_path());

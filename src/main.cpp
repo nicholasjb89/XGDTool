@@ -116,27 +116,35 @@ int main(int argc, char** argv)
         std::cerr << "An input path is required for conversion or listing.\n";
         return 1;
     }
-    if (!std::filesystem::exists(in_path)) 
+    try
     {
-        XGDLog(Error) << "Input path does not exist: " << in_path.string() << XGDLog::Endl;
+        if (!std::filesystem::exists(in_path)) 
+        {
+            XGDLog(Error) << "Input path does not exist: " << in_path.string() << XGDLog::Endl;
+            return 1;
+        }
+
+        InputHelper input_helper(std::filesystem::absolute(in_path), out_directory, output_settings);
+        input_helper.process_all();
+
+        for (const auto& failed_input : input_helper.failed_inputs()) 
+        {
+            XGDLog(Error) << "Failed to process input: " << failed_input.string() << "\n";
+        }
+
+        const auto counts = input_helper.summary();
+        XGDLog() << "Finished processing input files\n"
+                 << (output_settings.file_type == FileType::LIST ? "Listed: " : "Converted: ")
+                 << counts.converted << "\nSkipped: " << counts.skipped
+                 << "\nFailed: " << counts.failed << "\n";
+
+        return (counts.failed || counts.cancelled || input_helper.cancellation_requested()) ? 1 : 0;
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "Processing failed: " << error.what() << '\n';
         return 1;
     }
-
-    InputHelper input_helper(std::filesystem::absolute(in_path), out_directory, output_settings);
-    input_helper.process_all();
-
-    for (const auto& failed_input : input_helper.failed_inputs()) 
-    {
-        XGDLog(Error) << "Failed to process input: " << failed_input.string() << "\n";
-    }
-
-    const auto counts = input_helper.summary();
-    XGDLog() << "Finished processing input files\n"
-             << (output_settings.file_type == FileType::LIST ? "Listed: " : "Converted: ")
-             << counts.converted << "\nSkipped: " << counts.skipped
-             << "\nFailed: " << counts.failed << "\n";
-
-    return 0;
 }
 
 #else // ENABLE_GUI
