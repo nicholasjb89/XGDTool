@@ -176,6 +176,14 @@ bool InputHelper::is_part_2_file(const std::filesystem::path& path)
 }
 
 namespace {
+// C++17 returns std::string from u8string(); C++20 returns std::u8string.
+// Preserve the UTF-8 bytes for our existing std::string operations.
+std::string path_utf8(const std::filesystem::path& path)
+{
+    const auto bytes = path.u8string();
+    return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
 // Case-insensitive ASCII matching also protects portable libraries copied
 // between Linux and Windows. Match dangling symlinks as occupied names.
 std::string ascii_lower(std::string value)
@@ -194,12 +202,12 @@ bool occupied(const std::filesystem::path& path, bool split_family)
     const auto parent = path.parent_path();
     if (!fs::exists(parent))
         return false;
-    const auto name = ascii_lower(path.filename().u8string());
-    const auto prefix = ascii_lower(path.stem().u8string()) + ".";
-    const auto extension = ascii_lower(path.extension().u8string());
+    const auto name = ascii_lower(path_utf8(path.filename()));
+    const auto prefix = ascii_lower(path_utf8(path.stem())) + ".";
+    const auto extension = ascii_lower(path_utf8(path.extension()));
     for (const auto& entry : fs::directory_iterator(parent))
     {
-        const auto other = ascii_lower(entry.path().filename().u8string());
+        const auto other = ascii_lower(path_utf8(entry.path().filename()));
         if (other == name)
             return true;
         // Writers may first create title.1.iso/cci/cso and rename it.
@@ -240,7 +248,10 @@ std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& 
             {
                 out_path /= title_helper.folder_name();
             } 
-            out_path /= title_helper.iso_name() + ".iso";
+            if (title_helper.platform() == Platform::X360)
+                out_path /= std::filesystem::u8path(title_helper.iso_name() + ".iso");
+            else
+                out_path /= title_helper.iso_name() + ".iso";
             break;
         case FileType::CCI:
             out_path /= title_helper.folder_name();
@@ -269,8 +280,8 @@ std::filesystem::path InputHelper::get_output_path(const std::filesystem::path& 
     {
         // A second release may share the same display title. Try one
         // deterministic release-specific name, then refuse further collisions.
-        const auto alternate = out_path.stem().u8string() + title_helper.release_suffix() +
-            out_path.extension().u8string();
+        const auto alternate = path_utf8(out_path.stem()) + title_helper.release_suffix() +
+            path_utf8(out_path.extension());
         out_path = out_path.parent_path() / std::filesystem::u8path(alternate);
     }
     require_unused_output(out_path, split_family);
