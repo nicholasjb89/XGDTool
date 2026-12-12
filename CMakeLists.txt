@@ -77,6 +77,7 @@ set(SRC
     ${SRC_DIR}/Executable/AttachXbeTool.cpp
 
     ${SRC_DIR}/TitleHelper/TitleHelper.cpp
+    ${SRC_DIR}/TitleHelper/TitleDatabase.cpp
 
     ${SRC_DIR}/AvlTree/AvlTree.cpp
     ${SRC_DIR}/AvlTree/AvlTree_Calculate.cpp
@@ -224,3 +225,21 @@ else()
 endif()
 
 
+
+# Optional, network-free metadata unit tests (same JSON dependency as XGDTool).
+option(XGDTOOL_BUILD_TESTS "Build XGDTool unit tests" OFF)
+if(XGDTOOL_BUILD_TESTS)
+    enable_testing()
+    add_executable(test_title_database
+        tests/test_title_database.cpp
+        ${SRC_DIR}/TitleHelper/TitleDatabase.cpp
+    )
+    target_include_directories(test_title_database PRIVATE ${SRC_DIR})
+    if(WIN32)
+        target_link_libraries(test_title_database PRIVATE nlohmann_json::nlohmann_json)
+    else()
+        target_include_directories(test_title_database PRIVATE ${CMAKE_SOURCE_DIR}/external)
+    endif()
+    add_test(NAME title_database
+        COMMAND test_title_database "${CMAKE_CURRENT_BINARY_DIR}")
+endif()

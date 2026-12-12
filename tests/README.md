@@ -17,3 +17,23 @@ python3 tests/verify_conversion.py /path/to/installed/game /path/to/converted.is
 This independently reads both filesystems, comparing case-sensitive paths, directory names, sizes and SHA-256 hashes of every file, including empty files. Exit codes: 0 match, 1 mismatch, 2 read/format error. Only standard multi-fragment SVOD, Enhanced GDF multi-fragment SVOD and single-file XISO with a volume descriptor at 0x10000 are covered. Hash-table signatures, padding, metadata timestamps and executable functionality are not verified. A playable-game smoke test in an emulator remains necessary. Report any mismatches; do not delete the original backup based on conversion success alone.
 
 The independent parser is intentionally small and designed for local, trusted backups, not arbitrary untrusted packages.
+
+## Local Xbox 360 title database (stage 1)
+
+The local reader consumes the [x360db index](https://github.com/xenia-manager/x360db)
+from disk, without network requests. This stage does not yet change title resolution
+or output filenames in the conversion engine. No third-party database is committed;
+redistribution terms must be clarified before bundling.
+
+```sh
+cmake -S . -B build-debug -DENABLE_GUI=OFF -DCMAKE_BUILD_TYPE=Debug -DXGDTOOL_BUILD_TESTS=ON
+cmake --build build-debug -j2
+ctest --test-dir build-debug --output-on-failure
+./build-debug/test_title_database --database "$HOME/.local/share/XGDTool/database/games.json"
+```
+
+The deterministic test uses invented records, validates exact/alternative Title ID
+matching and Media ID disambiguation, rejects malformed and empty databases, and
+checks that an unsuccessful reload does not discard the previously loaded index.
+The optional real-index command prints the record count and three sample lookups;
+it is diagnostic, not a required network-dependent test.
