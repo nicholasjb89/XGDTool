@@ -318,6 +318,64 @@ def main():
         assert len(list(batch_out.iterdir())) == 2
         print("PASS: recursive batch discovery separates dashboard packages; mixed create/skip summary", flush=True)
 
+        # Corrupt a payload sector (not the executable or directory header).
+        # This fails after the writer opens its staging file. A retry after
+        # restoring the same source must actually convert, not skip.
+        interrupted = root / "interrupted"
+        expected_interrupted = fixture(interrupted, True, False)
+        fragment = interrupted / "package.data" / "Data0000"
+        entry_sector_field = 8192 + 41*S + 4
+        with fragment.open("r+b") as fp:
+            fp.seek(entry_sector_field)
+            saved_sector = fp.read(4)
+            fp.seek(entry_sector_field)
+            fp.write(struct.pack("<I", 0xFFFFFFFE))
+        retry_out = root / "retry-output"
+        retry_out.mkdir()
+        for fmt in ("--xiso", "--extract", "--zar"):
+            log = run(binary, fmt, "--offline", interrupted, retry_out, env=env,
+                      fail="GoD byte range out of bounds")
+            assert "Converted: 0" in log and "Failed: 1" in log, log
+            assert not list(retry_out.iterdir()), list(retry_out.iterdir())
+        with fragment.open("r+b") as fp:
+            fp.seek(entry_sector_field)
+            fp.write(saved_sector)
+        log = run(binary, "--xiso", "--offline", interrupted, retry_out, env=env)
+        assert "Converted: 1" in log and "Skipped: 0" in log, log
+        assert manifest(retry_out / "Batch Game.iso") == (expected_interrupted, {"assets"})
+        assert len(list(retry_out.iterdir())) == 1
+
+        # ZAR round trip tests the archive callbacks and temporary extraction.
+        archive_out = root / "archive-output"
+        archive_out.mkdir()
+        run(binary, "--zar", "--offline", interrupted, archive_out, env=env)
+        archive = archive_out / "Batch Game.zar"
+        assert archive.is_file() and len(list(archive_out.iterdir())) == 1
+        extract_out = root / "archive-extracted"
+        extract_out.mkdir()
+        run(binary, "--extract", "--offline", archive, extract_out, env=env)
+        extracted = extract_out / "Batch Game"
+        for name, (size, digest) in expected_interrupted.items():
+            data = (extracted / name).read_bytes()
+            assert len(data) == size and hashlib.sha256(data).hexdigest() == digest
+        assert len(list(extract_out.iterdir())) == 1
+        roundtrip = root / "archive-roundtrip"
+        roundtrip.mkdir()
+        run(binary, "--xiso", "--offline", archive, roundtrip, env=env)
+        assert manifest(roundtrip / "Batch Game.iso") == (expected_interrupted, {"assets"})
+        run(binary, "--xiso", "--offline", archive, roundtrip, env=env)
+        assert len(list(roundtrip.iterdir())) == 1
+
+        # A crash before publication may leave a hidden workspace. It must
+        # never be discovered as a game or removed by another conversion.
+        abandoned = batch / ".xgd-stage-abandoned"
+        abandoned.mkdir()
+        (abandoned / "incomplete.iso").write_bytes(b"unfinished")
+        log = run(binary, "--xiso", "--offline", batch, batch_out, env=env)
+        assert "Converted: 0" in log and "Skipped: 2" in log and "Failed: 0" in log, log
+        assert (abandoned / "incomplete.iso").read_bytes() == b"unfinished"
+        print("PASS: failed output cleanup, retry, ZAR round trip and stale stage exclusion", flush=True)
+
         source = root / "bad"
         fixture(source, True, False)
         part = source / "package.data" / "Data0000"

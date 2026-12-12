@@ -250,4 +250,10 @@ if(XGDTOOL_BUILD_TESTS)
         target_include_directories(test_unity_response PRIVATE ${CMAKE_SOURCE_DIR}/external)
     endif()
     add_test(NAME unity_response COMMAND test_unity_response)
+    add_executable(test_output_stage
+        tests/test_output_stage.cpp
+        ${SRC_DIR}/SplitFStream/SplitOFStream.cpp
+    )
+    target_include_directories(test_output_stage PRIVATE ${SRC_DIR})
+    add_test(NAME output_stage COMMAND test_output_stage "${CMAKE_CURRENT_BINARY_DIR}")
 endif()

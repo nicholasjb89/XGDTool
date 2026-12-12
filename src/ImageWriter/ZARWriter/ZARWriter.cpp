@@ -12,7 +12,8 @@ void _pack_NewOutputFile(const int32_t partIndex, void* ctx)
     
     // This writer supports one archive file. Never silently truncate it
     // if the library requests another part.
-    if (partIndex != 0 || pack_context->current_out_file.is_open()) {
+    // The pinned ZArchive constructor requests its single file with index -1.
+    if (partIndex != -1 || pack_context->current_out_file.is_open()) {
         pack_context->has_error = true;
         return;
     }

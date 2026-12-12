@@ -49,8 +49,7 @@ Unknown titles use their eight-digit Title ID; valid multi-disc metadata adds
 a (Disc N) suffix. The Stage 6 extension supersedes alternate release names:
 existing primary output paths (including numbered split-image names) are
 skipped, without automatic suffixes or overwriting. Other formats retain
-their existing layouts. Auxiliary-file and temporary-directory conflicts
-remain errors. This preflight protects ordinary sequential conversions,
+their existing layouts. Auxiliary-file conflicts remain errors; private temporary workspaces are never reused. This preflight protects ordinary sequential conversions,
 not concurrent external writers. Existence is not an integrity check.
 Tests exercise disc numbering, same-name releases, existing file preservation,
 case-insensitive split collisions, Windows reserved names and UTF-8 truncation.
@@ -127,3 +126,29 @@ and verify it is marked invalid and other games still convert. Cancel a picker
 and verify that the existing queue and results remain intact. Clear All must
 leave source and output files unchanged. The CLI synthetic suite also checks
 that nested dashboard packages become separate conversions.
+
+## RC1 — Transactional output creation
+
+Conversion writes into a uniquely created .xgd-stage-* directory beside the
+intended output, not into the final filename. Explicit writer close and rename
+errors fail the conversion. After successful finalization the completed file(s)
+or directory tree are renamed to the requested destination. Existing output
+names are checked again before publication, including split families. Controlled
+publication failures roll back already moved members of a split set where
+possible. Controlled failures, skips and cancellation clean only the current
+run's staging directories. Archive-to-image temporary extraction uses its own
+private staging directory. A leftover workspace from a killed process is ignored
+by discovery and is not automatically deleted; inspect/remove it manually.
+
+This is not a filesystem durability guarantee, a concurrent-writer lock or
+an atomic commit of multiple split files. Abrupt termination during multi-file
+publication can leave a partial set, and existing output files from older versions
+are not retroactively validated. GUI cancellation synchronization and extraction
+path validation remain separate RC3/RC4 tasks.
+
+The output_stage CTest exercises exception unwinding, explicit close failure,
+retry, destination conflicts, small split parts and directory publication.
+The SVOD suite exercises late payload-read failures, stage cleanup, successful
+retry, ZAR round-trip and stale staging directory exclusion. Manual GUI check:
+cancel an in-progress large XISO conversion, ensure no final output exists, then
+retry to completion and check that a third attempt skips the completed image.

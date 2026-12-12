@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <set>
+#include <iostream>
 
 // A private, same-filesystem workspace. Only explicitly finalized outputs
 // may leave it. Never reuse or delete a workspace belonging to another run.
@@ -30,6 +31,12 @@ public:
     {
         std::error_code ec;
         std::filesystem::remove_all(root_, ec);
+        if (ec) {
+            try {
+                std::cerr << "Warning: could not clean staging directory: "
+                          << root_ << ": " << ec.message() << '\n';
+            } catch (...) {}
+        }
     }
     OutputStage(const OutputStage&) = delete;
     OutputStage& operator=(const OutputStage&) = delete;

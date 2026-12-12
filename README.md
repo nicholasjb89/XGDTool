@@ -155,3 +155,12 @@ Build
 ```
 make
 ```
+
+### Conversion output safety
+
+Conversions are staged in private .xgd-stage-* directories before completed
+outputs are published. Controlled failures clean their own temporary data.
+Existing output names still skip. If the program is forcibly terminated,
+inspect any leftover staging directory before manually removing it. Split-file
+publication is not atomic across the whole set, and existing images are not
+integrity-checked automatically.
