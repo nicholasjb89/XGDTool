@@ -174,3 +174,10 @@ Pause and cancellation are cooperative batch-level requests. Cancel wakes a
 paused conversion and stops the remaining queue; cancelled rows are reported
 separately from failures. Closing the GUI waits for processing cleanup. A
 blocking operation or metadata request can delay cancellation acknowledgement.
+
+### Extraction and CLI status
+
+Extraction rejects unsafe or colliding paths instead of silently dropping
+files. For conversion and listing, exit status 0 means all inputs succeeded or
+were skipped; 1 indicates a processing failure or cancellation. Batches
+continue processing later entries after an individual failure.

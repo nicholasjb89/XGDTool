@@ -212,3 +212,26 @@ Manual GUI smoke checks (use a fresh output directory and large source):
    after cleanup. Repeat during a database update (wait for completion).
 6. Repeat several batches and rapid pause/resume/cancel sequences. Check that
    no previous-batch results or progress updates are applied to a new batch.
+
+## RC4 — Extraction and CLI correctness
+
+Disc extraction no longer changes the working directory. Both disc and ZAR
+extraction (including temporary unpacking for conversion) validate raw names
+and destination paths, reject reserved device names, separators, dot components,
+control characters, stream syntax and trailing dots/spaces, and retain benign
+names containing adjacent dots. New directories and files must remain inside
+an empty staging tree. Existing leaves, aliases, case-colliding names and
+redirected parents are rejected rather than silently skipped or overwritten.
+RC1 removes the stage on controlled failure. This assumes other processes are
+not concurrently modifying the stage; it is not a hardened OS sandbox.
+
+CLI conversion and listing return 0 if all entries succeed or skip, and 1 if
+any fail or processing is cancelled. Later inputs are still attempted after
+individual failures. Parser and database command statuses are unchanged.
+
+CTest extraction_paths tests filename policy, nesting, collisions, existing
+leaves and symlink containment (when the platform permits creating symlinks).
+The SVOD suite tests actual extraction, unsafe-name cleanup, valid dotted
+names, unsafe ZAR unpacking on Linux, and mixed batch exit status. Controlled
+regression failures must now return 1. Existing ZAR round-trip and transactional
+output tests remain in the suite.
