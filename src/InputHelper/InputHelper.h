@@ -75,7 +75,6 @@ private:
     std::vector<std::filesystem::path> create_dir(const InputInfo& input_info);
     std::vector<std::filesystem::path> create_attach_xbe(const InputInfo& input_info);
     void list_files(const InputInfo& input_info);
-    std::filesystem::path extract_temp_zar(const std::filesystem::path& in_path);
     
     void add_input(const std::filesystem::path& in_path);
     static bool has_extension(const std::filesystem::path& path, const std::string& extension);

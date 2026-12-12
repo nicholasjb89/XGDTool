@@ -74,6 +74,8 @@ std::vector<InputHelper::InputInfo> InputHelper::discover_inputs(const std::file
                 return; // Do not follow recursive directory aliases or loops.
             if (fs::is_directory(path))
             {
+                if (lower_filename(path).rfind(".xgd-stage-", 0) == 0)
+                    return; // An interrupted conversion is not a game input.
                 // A .data directory is one package, never its containing
                 // title/content directory (which may have multiple discs).
                 if (has_extension(path, ".data"))

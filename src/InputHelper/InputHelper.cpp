@@ -1,6 +1,7 @@
 #include "ImageReader/ImageReader.h"
 #include "InputHelper/InputHelper.h"
 #include "Executable/AttachXbeTool.h"
+#include "InputHelper/OutputStage.h"
 
 InputHelper::InputHelper(std::filesystem::path in_path, std::filesystem::path out_directory, OutputSettings output_settings)
     :   output_directory_(out_directory), 
@@ -130,12 +131,16 @@ InputHelper::ProcessResult InputHelper::process_single(InputInfo input_info)
 
 std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_info)
 {
-    std::filesystem::path temp_path;
-
-    if (input_info.file_type == FileType::ZAR) 
+    std::unique_ptr<OutputStage> source_stage;
+    if (input_info.file_type == FileType::ZAR)
     {
-        temp_path = extract_temp_zar(input_info.paths.front());
-        input_info.paths = { temp_path };
+        source_stage = std::make_unique<OutputStage>(output_directory_);
+        const auto temp_path = source_stage->root() / "_temp";
+        std::filesystem::create_directory(temp_path);
+        zar_extractor_ = std::make_unique<ZARExtractor>(input_info.paths.front());
+        zar_extractor_->extract(temp_path);
+        reset_processor();
+        input_info.paths = {temp_path};
         input_info.file_type = FileType::DIR;
     }
     else if (input_info.file_type == FileType::XBE)
@@ -157,22 +162,22 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
             break;
     }
 
-    std::filesystem::path out_path;
-    try
-    {
-        out_path = get_output_path(output_directory_, *title_helper);
-    }
-    catch (const ExistingOutput&)
-    {
-        // ZAR inputs may have needed temporary extraction to identify
-        // the title. Remove only our own staging directory on a skip.
-        if (!temp_path.empty())
-            std::filesystem::remove_all(temp_path);
-        throw;
-    }
-
-    if (output_settings_.attach_xbe && title_helper->platform() == Platform::OGX)
+    const auto out_path = get_output_path(output_directory_, *title_helper);
+    const bool attach = output_settings_.attach_xbe && title_helper->platform() == Platform::OGX;
+    if (attach)
         require_unused_output(out_path.parent_path() / "default.xbe");
+
+    if (input_info.file_type == FileType::DIR)
+    {
+        // Never let a directory writer read its own growing staging output.
+        const auto source = std::filesystem::weakly_canonical(input_info.paths.front());
+        const auto parent = std::filesystem::weakly_canonical(out_path.parent_path());
+        const auto relative = parent.lexically_relative(source);
+        if (!relative.empty() && *relative.begin() != "..")
+            throw std::runtime_error("Output directory must be outside the extracted game directory");
+    }
+    OutputStage stage(out_path.parent_path());
+    const auto staged_path = stage.root() / out_path.filename();
 
     switch (input_info.file_type) 
     {
@@ -184,29 +189,23 @@ std::vector<std::filesystem::path> InputHelper::create_image(InputInfo& input_in
             break;
     }
 
-    std::vector<std::filesystem::path> final_out_paths = image_writer_->convert(out_path);
-    
+    auto staged_outputs = image_writer_->convert(staged_path);
     reset_processor();
 
-    if (!temp_path.empty()) 
-    {
-        try
-        {
-            std::filesystem::remove_all(temp_path);
-        }
-        catch (const std::filesystem::filesystem_error& e)
-        {
-            throw XGDException(ErrCode::FS_REMOVE, HERE(), e.what());
-        }
-    }
-
-    if (output_settings_.attach_xbe && title_helper->platform() == Platform::OGX)
+    if (attach)
     {
         AttachXbeTool attach_xbe_tool(*title_helper);
-        attach_xbe_tool.generate_attach_xbe(final_out_paths.front().parent_path() / "default.xbe");
+        const auto attach_path = stage.root() / "default.xbe";
+        attach_xbe_tool.generate_attach_xbe(attach_path);
+        staged_outputs.push_back(attach_path);
     }
 
-    return final_out_paths;
+    const bool split = output_settings_.file_type == FileType::ISO ||
+        output_settings_.file_type == FileType::CCI || output_settings_.file_type == FileType::CSO;
+    require_unused_output(out_path, split, true);
+    for (const auto& destination : stage.destinations(staged_outputs))
+        require_unused_output(destination);
+    return stage.publish(staged_outputs);
 }
 
 std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& input_info)
@@ -223,10 +222,13 @@ std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& inpu
     {
         const auto out_path = output_directory_ / input_info.paths.front().stem();
         require_unused_output(out_path, false, true);
+        OutputStage stage(out_path.parent_path());
+        const auto staged_path = stage.root() / out_path.filename();
         zar_extractor_ = std::make_unique<ZARExtractor>(input_info.paths.front());
-        zar_extractor_->extract(out_path);
+        zar_extractor_->extract(staged_path);
         reset_processor();
-        return { output_directory_ / input_info.paths.front().stem() };
+        require_unused_output(out_path, false, true);
+        return stage.publish({staged_path});
     }
 
     std::shared_ptr<ImageReader> image_reader = ImageReader::create_instance(input_info.file_type, input_info.paths);
@@ -235,11 +237,13 @@ std::vector<std::filesystem::path> InputHelper::create_dir(const InputInfo& inpu
 
     std::filesystem::path out_path = get_output_path(output_directory_, title_helper);
 
+    OutputStage stage(out_path.parent_path());
+    const auto staged_path = stage.root() / out_path.filename();
     image_extractor_ = std::make_unique<ImageExtractor>(*image_reader, title_helper, output_settings_.allowed_media_patch, output_settings_.rename_xbe);
-    image_extractor_->extract(out_path);
+    image_extractor_->extract(staged_path);
     reset_processor();
-
-    return { out_path };
+    require_unused_output(out_path, false, true);
+    return stage.publish({staged_path});
 }
 
 std::vector<std::filesystem::path> InputHelper::create_attach_xbe(const InputInfo& input_info)
@@ -260,10 +264,12 @@ std::vector<std::filesystem::path> InputHelper::create_attach_xbe(const InputInf
 
     std::filesystem::path out_path = get_output_path(input_info.paths.front().parent_path(), title_helper);
 
-    AttachXbeTool attach_xbe_tool(title_helper); 
-    attach_xbe_tool.generate_attach_xbe(out_path);
-
-    return { out_path };
+    OutputStage stage(out_path.parent_path());
+    const auto staged_path = stage.root() / out_path.filename();
+    AttachXbeTool attach_xbe_tool(title_helper);
+    attach_xbe_tool.generate_attach_xbe(staged_path);
+    require_unused_output(out_path, false, true);
+    return stage.publish({staged_path});
 }
 
 void InputHelper::list_files(const InputInfo& input_info) 
@@ -293,26 +299,6 @@ void InputHelper::list_files(const InputInfo& input_info)
 
         XGDLog() << entry.path.string() << " (" << entry.header.file_size << " bytes)\n";
     }
-}
-
-std::filesystem::path InputHelper::extract_temp_zar(const std::filesystem::path& in_path)
-{
-    std::filesystem::path temp_path = output_directory_ / "_temp";
-    require_unused_output(temp_path);
-
-    try 
-    {
-        std::filesystem::create_directories(temp_path);
-    } 
-    catch (const std::filesystem::filesystem_error& e) 
-    {
-        throw XGDException(ErrCode::FS_MKDIR, HERE(), e.what());
-    }
-    
-    ZARExtractor zar_extractor(in_path);
-    zar_extractor.extract(temp_path);
-
-    return temp_path;
 }
 
 void InputHelper::cancel_processing() 

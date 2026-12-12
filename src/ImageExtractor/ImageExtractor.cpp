@@ -20,7 +20,13 @@ void ImageExtractor::extract(const std::filesystem::path& out_dir_path)
         std::filesystem::create_directories(out_dir_path);
     }
 
-    auto cwd = std::filesystem::current_path();
+    struct RestoreCwd {
+        std::filesystem::path original;
+        ~RestoreCwd() noexcept {
+            std::error_code ec;
+            std::filesystem::current_path(original, ec);
+        }
+    } restore{std::filesystem::current_path()};
     std::filesystem::current_path(out_dir_path);
 
     XGDLog() << "Extracting image" << XGDLog::Endl;
@@ -60,7 +66,6 @@ void ImageExtractor::extract(const std::filesystem::path& out_dir_path)
         }
     }
 
-    std::filesystem::current_path(cwd);
 }
 
 void ImageExtractor::extract_file(const Xiso::DirectoryEntry& dir_entry) 
