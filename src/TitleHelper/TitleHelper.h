@@ -60,7 +60,9 @@ private:
     void initialize();  
     void initialize_offline(ExeTool& exe_tool);
     bool set_ogx_titles_online(ExeTool& exe_tool);
+    bool set_x360_titles_local(ExeTool& exe_tool);
     bool set_x360_titles_online(ExeTool& exe_tool);
+    void apply_x360_title(ExeTool& exe_tool, const std::string& name);
 
     template <typename T>
     void write_little_endian(std::ostream& os, T value);

@@ -2,6 +2,8 @@
 """Deterministic CLI integration tests; uses sparse synthetic SVOD files only."""
 import argparse
 import hashlib
+import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -85,9 +87,9 @@ def fixture(base, enhanced, two_parts=True):
     return {k:(len(v), hashlib.sha256(v).hexdigest()) for k,v in expected.items()}
 
 
-def run(binary, *args, fail=None):
+def run(binary, *args, fail=None, env=None):
     p = subprocess.run([str(binary), *map(str,args)], stdout=subprocess.PIPE,
-                       stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120)
+                       stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120, env=env)
     log = p.stdout
     # The current CLI can exit 0 even when processing failed.
     if p.returncode < 0:
@@ -107,6 +109,9 @@ def main():
     binary = args.binary.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="xgd-regression-") as temp:
         root = Path(temp)
+        # Isolate tests from the user's installed database on either platform.
+        data_home = root / "local-data"
+        env = dict(os.environ, XDG_DATA_HOME=str(data_home), LOCALAPPDATA=str(data_home))
         for enhanced in (False, True):
             name = "enhanced" if enhanced else "standard"
             source = root / name
@@ -119,13 +124,38 @@ def main():
             out.mkdir()
             # Standard full scrub and Enhanced GDF automatic reauthoring.
             flags = ["--xiso", "--offline"] + ([] if enhanced else ["--full-scrub"])
-            log = run(binary, *flags, source, out)
+            log = run(binary, *flags, source, out, env=env)
             assert "Successfully created:" in log, log
             images = list(out.rglob("*.iso"))
             assert len(images) == 1, images
             assert compare(source, images[0])
             assert manifest(images[0]) == (expected, {"assets"})
             print(f"PASS: {name} listing, conversion, directory-prefix collision, sector/hash/fragment boundaries", flush=True)
+        # Exercise real TitleHelper integration without internet or real games.
+        source = root / "metadata-source"
+        expected = fixture(source, True, False)
+        db = data_home / "XGDTool" / "database" / "games.json"
+        db.parent.mkdir(parents=True)
+        cases = [
+            ("missing", None, "metadata-source", False),
+            ("corrupt", "<html>bad response</html>", "metadata-source", False),
+            ("unknown", json.dumps([{"id": "99999999", "title": "Other"}]), "metadata-source", False),
+            ("local", json.dumps([
+                {"id": "12345678", "title": "Wrong Media", "media_id": ["00000002"]},
+                {"id": "12345678", "title": "Synthetic / Game", "media_id": ["00000001"]},
+            ]), "Synthetic _ Game", True),
+        ]
+        for case, content, name, matched in cases:
+            if content is not None:
+                db.write_text(content, encoding="utf-8")
+            out = root / ("metadata-" + case)
+            out.mkdir()
+            log = run(binary, "--xiso", "--offline", source, out, env=env)
+            assert ("Local title database: 12345678 ->" in log) == matched, log
+            image = out / name / (name + ".iso")
+            assert image.is_file(), (image, log)
+            assert manifest(image) == (expected, {"assets"})
+            print(f"PASS: metadata {case}, offline naming and file integrity", flush=True)
         source = root / "bad"
         fixture(source, True, False)
         part = source / "package.data" / "Data0000"

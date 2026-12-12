@@ -7,6 +7,7 @@
 
 #include "Utils/StringUtils.h"
 #include "TitleHelper/TitleHelper.h"
+#include "TitleHelper/TitleDatabase.h"
 
 #ifndef min
     #define min(a, b) ((a) < (b) ? (a) : (b))
@@ -59,9 +60,11 @@ void TitleHelper::initialize()
     title_id_ = exe_tool->title_id();
     platform_ = exe_tool->platform();
 
-    bool initialized = false;   
+    // Local metadata is available even in offline mode. Do not contact
+    // a network service for title naming when the local index has a match.
+    bool initialized = platform_ == Platform::X360 && set_x360_titles_local(*exe_tool);
 
-    if (!offline_mode_ && internet_connected()) 
+    if (!initialized && !offline_mode_ && internet_connected()) 
     {
         switch (platform_) 
         {
@@ -240,6 +243,56 @@ bool TitleHelper::set_ogx_titles_online(ExeTool& exe_tool)
     return true;
 }
 
+bool TitleHelper::set_x360_titles_local(ExeTool& exe_tool)
+{
+    TitleDatabase database;
+    std::string error;
+    if (!database.load(TitleDatabase::default_path(), error))
+    {
+        XGDLog(Debug) << "Local title database unavailable: " << error << "\n";
+        return false;
+    }
+
+    const auto title_id = StringUtils::uint32_to_hex_string(title_id_);
+    const auto media_id = StringUtils::uint32_to_hex_string(xex_cert_.media_id);
+    const auto title = database.lookup(title_id, media_id);
+    if (!title)
+    {
+        XGDLog(Debug) << "No unambiguous local title for " << title_id << "\n";
+        return false;
+    }
+
+    // Database names are data, not paths. Keep them in a single component.
+    // Full collision and multi-disc handling is separate from title lookup.
+    std::string name = *title;
+    for (char& ch : name)
+    {
+        if (static_cast<unsigned char>(ch) < 32 ||
+            std::string("<>:\"/\\|?*").find(ch) != std::string::npos)
+            ch = '_';
+    }
+    const auto end = name.find_last_not_of(" .");
+    if (end == std::string::npos)
+        return false;
+    name.erase(end + 1);
+    // Reject Windows device names, even when followed by an extension.
+    std::string stem = name.substr(0, name.find('.'));
+    for (char& ch : stem)
+    {
+        if (ch >= 'a' && ch <= 'z')
+            ch = static_cast<char>(ch - 'a' + 'A');
+    }
+    const auto stem_end = stem.find_last_not_of(' ');
+    if (stem_end != std::string::npos)
+        stem.erase(stem_end + 1);
+    if (!StringUtils::safe_string(stem))
+        name = "_" + name;
+
+    apply_x360_title(exe_tool, name);
+    XGDLog() << "Local title database: " << title_id << " -> " << name << "\n";
+    return true;
+}
+
 bool TitleHelper::set_x360_titles_online(ExeTool& exe_tool) 
 {
     title_id_ = exe_tool.title_id();
@@ -252,16 +305,27 @@ bool TitleHelper::set_x360_titles_online(ExeTool& exe_tool)
     }
 
     clean_title_name(name);
+    apply_x360_title(exe_tool, name);
+    return true;
+}
 
+void TitleHelper::apply_x360_title(ExeTool& exe_tool, const std::string& name)
+{
     title_name_      = name;
     iso_name_        = name;
     folder_name_     = name;
     god_folder_name_ = name;
 
-    title_name_      = title_name_.substr(0, 40);
-    iso_name_        = iso_name_.substr(0, 36);
-    folder_name_     = folder_name_.substr(0, 42);
-    god_folder_name_ = god_folder_name_.substr(0, 31) + " [" + StringUtils::uint32_to_hex_string(title_id_) + "]";
+    // Keep the existing byte limits without splitting UTF-8 characters.
+    auto bounded_name = [](const std::string& value, size_t limit) {
+        auto result = StringUtils::truncate_utf8(value, limit + 1);
+        const auto last = result.find_last_not_of(" .");
+        return last == std::string::npos ? std::string() : result.substr(0, last + 1);
+    };
+    title_name_      = bounded_name(title_name_, 40);
+    iso_name_        = bounded_name(iso_name_, 36);
+    folder_name_     = bounded_name(folder_name_, 42);
+    god_folder_name_ = bounded_name(god_folder_name_, 31) + " [" + StringUtils::uint32_to_hex_string(title_id_) + "]";
 
     unique_name_     = create_unique_name(exe_tool.xex_cert());
     utf16_title_name_ = StringUtils::utf8_to_utf16(title_name_);
@@ -271,7 +335,6 @@ bool TitleHelper::set_x360_titles_online(ExeTool& exe_tool)
         utf16_title_name_.resize(40);
     }
 
-    return true;
 }
 
 const std::vector<char>& TitleHelper::title_icon() {

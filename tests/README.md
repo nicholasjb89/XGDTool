@@ -21,8 +21,9 @@ The independent parser is intentionally small and designed for local, trusted ba
 ## Local Xbox 360 title database (stage 1)
 
 The local reader consumes the [x360db index](https://github.com/xenia-manager/x360db)
-from disk, without network requests. This stage does not yet change title resolution
-or output filenames in the conversion engine. No third-party database is committed;
+from disk, without network requests. Stage 2 now uses it for Xbox 360 naming
+before optional online lookup, including when --offline is specified.
+No third-party database is committed;
 redistribution terms must be clarified before bundling.
 
 ```sh
@@ -37,3 +38,9 @@ matching and Media ID disambiguation, rejects malformed and empty databases, and
 checks that an unsuccessful reload does not discard the previously loaded index.
 The optional real-index command prints the record count and three sample lookups;
 it is diagnostic, not a required network-dependent test.
+
+The synthetic SVOD integration tests also isolate the user's database via temporary
+XDG_DATA_HOME/LOCALAPPDATA directories, exercise missing, malformed and unknown
+metadata fallbacks, and verify Media ID disambiguation, safe path components and
+complete output file integrity after local naming. Disc numbering and overwrite
+protection are not yet implemented. The original output folder layout is retained.
