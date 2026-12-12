@@ -54,6 +54,20 @@ Information:
 - ```--version```   Print version information
 - ```--help```      Print usage information
 
+### Third-party files and release status
+
+The Xbox 360 title database is not bundled with XGDTool. Obtain it via
+**Update Database** in the GUI or `XGDTool --update-db` in the CLI, which
+fetches it from the upstream project. Conversion can work without the
+database using available fallback identifiers.
+
+Inherited extract-xiso license compatibility and embedded OG Xbox attach-XBE
+provenance require further review before new release distribution.
+See [LICENSING_REVIEW.md](LICENSING_REVIEW.md) and [ATTRIBUTION.md](ATTRIBUTION.md).
+A separately supplied attach template is a proposed alternative, not yet
+supported by this build. Separate retrieval of metadata does not resolve
+incorporated-code licensing.
+
 ### Local Xbox 360 title database
 
 No game paths or conversion flags are required for these standalone CLI commands:

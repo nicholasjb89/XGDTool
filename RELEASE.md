@@ -74,7 +74,9 @@ Do not publish private source paths or game data in release notes.
 - [ ] Review licensing/provenance of inherited code, bundled attach.xbe,
   RepackList and linked dependencies. Confirm corresponding source and
   notices can be distributed; resolve any incompatibilities before binary
-  publication. Do not assume a GPL notice alone resolves third-party rights.
+  publication. Preliminary findings: [LICENSING_REVIEW.md](LICENSING_REVIEW.md).
+  Extract-xiso advertising-clause compatibility and embedded attach-XBE
+  provenance remain blockers; separate downloads do not resolve incorporated-code rights.
 - [ ] Choose fork version/tag; update embedded version/date consistently.
 - [ ] Build final Linux x64 release artifacts from the tested source revision. Include
   license/attribution and dependency notices, verifier and usage instructions,
