@@ -38,6 +38,15 @@ release. Windows validation is deferred, not a release blocker.
   establish comprehensive GUI coverage, emulator compatibility, Windows
   compatibility or original disc signature equivalence.
 
+### Emulator launch smoke tests
+
+Maintainer reported that seven converted Xbox 360 games reached at least
+their title screens: BioShock Infinite, Halo 3, Halo: Reach, Battlefield 3,
+Banjo-Kazooie: Nuts & Bolts, Dragon's Dogma and Burnout Paradise.
+See README.md. Full gameplay, emulator version/settings and exact
+per-game conversion revision were not established by this report.
+These results are distinct from the 14-package filesystem integrity tests.
+
 ### Final Linux GUI smoke tests
 
 Maintainer-reported results, December 12, 2026, on the RC5A Linux build

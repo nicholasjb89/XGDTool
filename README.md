@@ -8,6 +8,27 @@ untested in this fork and is not included in the first binary release.
 
 See [CHANGELOG.md](CHANGELOG.md) for fork changes and [RELEASE.md](RELEASE.md) for validation status, build checks and release gates. Use your own legitimately obtained game backups. Keep the originals until verification succeeds.
 
+## Emulator launch testing (Linux)
+
+The maintainer tested converted Xbox 360 images in their Linux emulation
+setup. Each of the following games reached at least its title screen:
+
+| Game | Minimum observed result |
+| --- | --- |
+| BioShock Infinite | Title screen reached |
+| Halo 3 | Title screen reached |
+| Halo: Reach | Title screen reached |
+| Battlefield 3 | Title screen reached |
+| Banjo-Kazooie: Nuts & Bolts | Title screen reached |
+| Dragon's Dogma | Title screen reached |
+| Burnout Paradise | Title screen reached |
+
+These are seven successful launch smoke tests, not full gameplay or
+compatibility certifications. Emulator version and per-game settings
+were not recorded for this test report. Filesystem integrity verification
+is a separate test: 14 valid SVOD-to-XISO package comparisons passed
+across the earlier verification runs. See [RELEASE.md](RELEASE.md).
+
 ## Features
 - Supports conversion between following formats:
     - ISO / XISO
