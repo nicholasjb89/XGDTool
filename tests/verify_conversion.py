@@ -2,9 +2,11 @@
 """Read-only XDVDFS file manifest comparison, independent of XGDTool.
 
 Supports single-file XISO and multi-fragment standard/Enhanced GDF SVOD.
+Compare one pair of paths or all mapped rows in an exported GUI game list.
 Does not verify package signatures, executable validity or unused disc sectors.
 """
 import argparse
+import csv
 import hashlib
 from pathlib import Path
 import re
@@ -30,15 +32,17 @@ class Image:
             self.descriptor = self.read_at(self.iso, 0x10000, SECTOR)
         else:
             self.iso = None
-            dirs = ([self.path] if self.path.suffix == ".data" else
-                    sorted(p for p in self.path.rglob("*.data") if p.is_dir()))
-            dirs = [p for p in dirs if (p / "Data0000").is_file()]
+            dirs = ([self.path] if self.path.suffix.lower() == ".data" else
+                    sorted(p for p in self.path.rglob("*") if p.is_dir() and p.suffix.lower() == ".data"))
+            dirs = [p for p in dirs if any(f.is_file() and f.name.lower() == "data0000"
+                                           for f in p.iterdir())]
             if len(dirs) != 1:
                 raise ValueError("Expected exactly one SVOD .data directory")
             folder = dirs[0]
-            parts = sorted(p for p in folder.iterdir()
-                           if p.is_file() and re.fullmatch(r"Data[0-9]{4}", p.name))
-            if [p.name for p in parts] != [f"Data{i:04d}" for i in range(len(parts))]:
+            parts = sorted((p for p in folder.iterdir()
+                            if p.is_file() and re.fullmatch(r"Data[0-9]{4}", p.name, re.IGNORECASE)),
+                           key=lambda p: p.name.lower())
+            if [p.name.lower() for p in parts] != [f"data{i:04d}" for i in range(len(parts))]:
                 raise ValueError("Missing SVOD fragments")
             for i, part in enumerate(parts):
                 size = part.stat().st_size
@@ -173,14 +177,91 @@ def compare(source, output):
     return ok
 
 
+def compare_csv(csv_path):
+    """Verify recorded source/output pairs; never infer a filename from a title."""
+    csv_path = Path(csv_path)
+    passed = failed = errors = unverified = total = 0
+    required = {"game_title", "source_format", "source_path", "source_parts",
+                "output_path", "status"}
+    with csv_path.open("r", encoding="utf-8-sig", newline="") as stream:
+        rows = csv.DictReader(stream, strict=True)
+        fields = rows.fieldnames or []
+        if not required.issubset(fields) or len(fields) != len(set(fields)):
+            raise ValueError("Not a valid XGDTool game list: missing or duplicate CSV columns")
+
+        for row in rows:
+            total += 1
+            label = row.get("game_title") or f"Row {total}"
+            print(f"\n[{total}] {label}", flush=True)
+            if None in row or any(value is None for value in row.values()):
+                print("ERROR: malformed CSV row")
+                errors += 1
+                continue
+            status = row["status"]
+            if status not in ("created", "skipped"):
+                print(f"UNVERIFIED: queue status {status!r}")
+                unverified += 1
+                continue
+            if (row["source_parts"] != "1" or
+                row["source_format"] not in ("SVOD/GoD", "ISO") or
+                not row["source_path"] or not row["output_path"]):
+                print("UNVERIFIED: no supported single source/output pair")
+                unverified += 1
+                continue
+
+            # GUI exports absolute paths. Relative paths in an edited CSV
+            # are interpreted relative to the CSV location, not the shell.
+            source = csv_path.parent / Path(row["source_path"])
+            output = csv_path.parent / Path(row["output_path"])
+            if (output.suffix.lower() != ".iso" or
+                re.search(r"\.[0-9]+\.iso$", output.name, re.IGNORECASE) or
+                (row["source_format"] == "ISO" and
+                 (source.suffix.lower() != ".iso" or
+                  re.search(r"\.[0-9]+\.iso$", source.name, re.IGNORECASE)))):
+                print("UNVERIFIED: CSV verification supports single-file XISO output, not split images or other formats")
+                unverified += 1
+                continue
+
+            try:
+                if not output.is_file():
+                    raise ValueError(f"Output ISO missing or not a file: {output}")
+                if row["source_format"] == "SVOD/GoD" and not source.is_dir():
+                    raise ValueError(f"Source SVOD directory missing: {source}")
+                if row["source_format"] == "ISO" and not source.is_file():
+                    raise ValueError(f"Source ISO missing: {source}")
+                if source.resolve() == output.resolve():
+                    raise ValueError("Source and output refer to the same path")
+                if compare(source, output):
+                    passed += 1
+                else:
+                    failed += 1
+            except (OSError, ValueError, struct.error) as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                errors += 1
+
+    print(f"\nVerification summary: {total} game(s) | Passed: {passed} | "
+          f"Failed: {failed} | Errors: {errors} | Unverified: {unverified}", flush=True)
+    if errors or unverified or not total:
+        return 2
+    return 1 if failed else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="SVOD directory or single-file XISO")
-    parser.add_argument("output", type=Path, help="single-file XISO or SVOD directory")
+    parser.add_argument("source", nargs="?", type=Path, help="SVOD directory or single-file XISO")
+    parser.add_argument("output", nargs="?", type=Path, help="single-file XISO or SVOD directory")
+    parser.add_argument("--csv", type=Path, help="verify all mapped games in an exported GUI game list")
     args = parser.parse_args()
+    if args.csv is not None:
+        if args.source is not None or args.output is not None:
+            parser.error("--csv cannot be combined with source/output paths")
+    elif args.source is None or args.output is None:
+        parser.error("provide source and output paths, or --csv GAME_LIST")
     try:
+        if args.csv is not None:
+            return compare_csv(args.csv)
         return 0 if compare(args.source, args.output) else 1
-    except (OSError, ValueError, struct.error) as exc:
+    except (OSError, ValueError, struct.error, csv.Error) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 

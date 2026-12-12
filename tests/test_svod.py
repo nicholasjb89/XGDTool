@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic CLI integration tests; uses sparse synthetic SVOD files only."""
 import argparse
+import csv
+import sys
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -558,6 +560,46 @@ def main():
         log = run(binary, "--xiso", "--offline", mixed / "z-good", dest, env=env)
         assert "Converted: 0" in log and "Skipped: 1" in log and "Failed: 0" in log, log
         print("PASS: CLI exit status and continued processing after individual failure", flush=True)
+
+        # The same GUI CSV schema must work with original .data package
+        # paths and exact output filenames, including already existing ISOs.
+        verifier = Path(__file__).resolve().with_name("verify_conversion.py")
+        game_list = root / "game_list.csv"
+        columns = ["game_title", "title_id", "media_id", "disc_number", "disc_count",
+                   "source_format", "source_path", "source_parts", "output_path", "status", "details"]
+        good = ['Game, "quoted" \u00e9', "12345678", "00000001", "1", "1",
+                "SVOD/GoD", str(mixed / "z-good" / "package.data"), "1",
+                str(dest / "Batch Game.iso"), "created", "Created:\nexample"]
+        skipped = good.copy()
+        skipped[9] = "skipped"
+
+        def verify_rows(rows, expected_exit, summary):
+            with game_list.open("w", encoding="utf-8", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(columns)
+                writer.writerows(rows)
+            proc = subprocess.run([sys.executable, str(verifier), "--csv", str(game_list)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, encoding="utf-8", errors="replace", timeout=120)
+            assert proc.returncode == expected_exit and summary in proc.stdout, proc.stdout
+            return proc.stdout
+
+        assert 'Game, "quoted" \u00e9' in verify_rows(
+            [good, skipped], 0, "Passed: 2 | Failed: 0 | Errors: 0 | Unverified: 0")
+        pending = good.copy()
+        pending[8], pending[9] = "", "pending"
+        missing = good.copy()
+        missing[8] = str(root / "missing.iso")
+        verify_rows([missing, pending, good], 2, "Passed: 1 | Failed: 0 | Errors: 1 | Unverified: 1")
+        verify_rows([], 2, "0 game(s)")
+        # A different valid disc is not a successful match, even when
+        # conversion marked the destination as an existing-file skip.
+        mismatch = good.copy()
+        mismatch[6] = str(mixed / "m-skipped" / "package.data")
+        mismatch[9] = "skipped"
+        verify_rows([mismatch, good], 1, "Passed: 1 | Failed: 1 | Errors: 0 | Unverified: 0")
+        verify_rows([good], 0, "Passed: 1 | Failed: 0 | Errors: 0 | Unverified: 0")
+        print("PASS: GUI CSV batch verification, quoting, skips, mismatch and incomplete rows", flush=True)
 
         source = root / "bad"
         fixture(source, True, False)
