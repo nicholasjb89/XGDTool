@@ -70,3 +70,22 @@ once per title helper. No unrelated connectivity probe is made. Auto presets
 preserve --offline. The unity_response unit test uses synthetic JSON; the SVOD
 suite uses a loopback-only rejecting proxy to check offline, local-first and
 outage behavior without contacting XboxUnity.
+
+## Database maintenance (stage 5)
+
+The title_database unit test covers initial installation, invalid replacement
+preservation, valid replacement, invalid destination and staging cleanup.
+The CLI integration suite checks --db-info, missing databases, --offline,
+mutually exclusive commands and preservation of the installed file after
+a synthetic network outage. Updates use a 30-second request timeout and the
+same HTTPS and bounded response rules as other metadata. The staging file
+is validated using TitleDatabase and renamed over the existing file without
+removing it first. This is ordinary same-filesystem replacement, not a
+power-loss durability guarantee. Concurrent successful updates are last-writer-wins.
+A successful real download is an optional manual check:
+
+```sh
+./build-debug/XGDTool --db-info
+./build-debug/XGDTool --update-db
+./build-debug/XGDTool --db-info
+```

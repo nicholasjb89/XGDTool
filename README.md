@@ -22,7 +22,7 @@ This program is still in initial testing. If you experience an issue, please rep
 - Automatically finds split files when only one part is provided as an input path, assuming they're named in this format: ```name.1.extension``` ```name.2.extension```.
 - Option to select your target app/machine (Xemu, Xenia, OG Xbox, Xbox 360) and let XGDTool decide which settings to use.
 - Attach XBE generation for OG Xbox.
-- Online database lookup for accurate file naming (can be disabled).
+- Local Xbox 360 title database for offline naming, with optional online fallback.
 
 ## CLI Usage
 ```XGDTool.exe <output_format> <settings_flags> <input_path> <output_directory>```
@@ -50,6 +50,30 @@ Information:
 - ```--list```      List contents of input file
 - ```--version```   Print version information
 - ```--help```      Print usage information
+
+### Local Xbox 360 title database
+
+No game paths or conversion flags are required for these standalone CLI commands:
+
+```sh
+XGDTool --update-db
+XGDTool --db-info
+```
+
+`--update-db` downloads the [x360db index](https://github.com/xenia-manager/x360db)
+and validates it before replacing the installed database. A failed update
+leaves the existing database intact. No database is bundled, and the tool
+does not update it automatically. On Linux the database lives in
+`$XDG_DATA_HOME/XGDTool/database/games.json` (default
+`~/.local/share/XGDTool/database/games.json`); on Windows it lives in
+`%LOCALAPPDATA%/XGDTool/database/games.json`.
+`--db-info` works offline and reports the path, status, valid record count
+and filesystem modification time. It returns nonzero when the database is
+missing or invalid. `--update-db --offline` is rejected.
+
+Conversions check the local database first and fall back to online metadata
+unless `--offline` is set. Xbox 360 ISOs use flat output filenames, with
+disc numbers where known and Title IDs when no title is available.
 
 ### Settings flags
 These arguments can be stacked, though not all output formats will use them, in that case the option is ignored. If any conflicting settings are provided (e.g. full/partial scrub), the last one will be used. 
