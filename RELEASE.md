@@ -6,6 +6,13 @@ after the release gates below pass; the embedded upstream version remains
 1.0.0 until then. Do not rewrite history or bundle user game images or the
 downloaded title database.
 
+## Release scope
+
+The first fork release targets Linux x64 only, with Linux Mint as the
+verified environment. Windows build instructions remain available, but
+Windows is unverified and Windows binaries will not be published with this
+release. Windows validation is deferred, not a release blocker.
+
 ## Recorded evidence
 
 - RC1–RC4 automated regression suites were reported passing on Linux Mint
@@ -24,6 +31,9 @@ downloaded title database.
   were not all regenerated with the same commit.
 - User reported a real disk-full failure followed by successful retry after
   freeing space; the four reconverted images subsequently verified.
+- RC5A clean Linux build and regression tests were reported passing by the
+  maintainer at `57a49c9bd8d82fb45ad4471cf2c80833be5c4327`. Individual
+  test logs and toolchain versions were not supplied.
 - GUI queue selection and export were exercised on Linux. This does not
   establish comprehensive GUI coverage, emulator compatibility, Windows
   compatibility or original disc signature equivalence.
@@ -32,13 +42,11 @@ Do not publish private source paths or game data in release notes.
 
 ## Required release gates
 
-- [ ] Clean Linux x64 CLI build, all seven CTest tests, full synthetic suite.
+- [x] Clean Linux x64 CLI build, all seven CTest tests, full synthetic suite
+  (maintainer reported all tests passed at RC5A).
 - [ ] Clean Linux x64 GUI build; checked queue, CSV export, extraction,
   cancellation while paused, close during conversion, existing-output skip
   and disk-full cleanup/retry smoke tests.
-- [ ] Clean Windows x64 CLI build and equivalent automated tests.
-- [ ] Clean Windows x64 GUI build and equivalent smoke tests, including
-  Unicode paths and checkboxes.
 - [ ] Record exact tested commit, platform/toolchain, build mode and results.
   Keep real-world filesystem verification separate from emulator launch/play.
 - [ ] Review licensing/provenance of inherited code, bundled attach.xbe,
@@ -46,7 +54,7 @@ Do not publish private source paths or game data in release notes.
   notices can be distributed; resolve any incompatibilities before binary
   publication. Do not assume a GPL notice alone resolves third-party rights.
 - [ ] Choose fork version/tag; update embedded version/date consistently.
-- [ ] Build final release artifacts from the tested source revision. Include
+- [ ] Build final Linux x64 release artifacts from the tested source revision. Include
   license/attribution and dependency notices, verifier and usage instructions,
   corresponding source and pinned submodule references as applicable.
 - [ ] Generate SHA-256 checksums and validate packaged binaries before

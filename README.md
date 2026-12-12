@@ -2,6 +2,10 @@
 
 XGDTool is an OG Xbox and Xbox 360 disc utility for converting and extracting supported game image formats. This fork of [wiredopposite/XGDTool](https://github.com/wiredopposite/XGDTool) focuses on reliable conversion of Xbox 360 dashboard-installed SVOD backups into single-file XISOs, offline title naming, and batch verification. Both GUI and CLI builds are available.
 
+**Platform status:** Linux x64 is the release target, verified on Linux Mint.
+Windows build instructions are retained for experimental use; Windows is
+untested in this fork and is not included in the first binary release.
+
 See [CHANGELOG.md](CHANGELOG.md) for fork changes and [RELEASE.md](RELEASE.md) for validation status, build checks and release gates. Use your own legitimately obtained game backups. Keep the originals until verification succeeds.
 
 ## Features
@@ -159,8 +163,9 @@ cmake --build build-gui --config Release --parallel
 .\build-gui\Release\XGDTool.exe
 ```
 
-The Windows build instructions are a release-validation target, not a claim
-that this fork has already passed Windows testing. See [RELEASE.md](RELEASE.md).
+Windows is not a validation requirement for the first Linux-only release.
+These instructions are experimental and Windows builds are unverified.
+See [RELEASE.md](RELEASE.md).
 
 ### Conversion output safety
 

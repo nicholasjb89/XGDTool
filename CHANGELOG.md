@@ -19,5 +19,8 @@ Changes relative to the upstream 1.0.0 codebase:
 - Linux/Windows build documentation, separate GUI/CLI dependencies,
   checked dependency setup and removal of tracked generated build files.
 
+The first release targets Linux x64 (verified on Linux Mint). Windows
+validation and binary distribution are deferred.
+
 No release tag or binary is published by this changelog. Final versioning
 and publication are gated by RELEASE.md.
